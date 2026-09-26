@@ -1,1 +1,23 @@
+# IDE
 .idea/
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+
+# Pipeline inputs / outputs (scans are large and copyrighted)
+*.pdf
+data/work/
+work/
+out/
+
+# OS
+.DS_Store

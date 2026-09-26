@@ -1,0 +1,152 @@
+"""Noise filter: strip running heads, page numbers and OCR gutter junk from
+an assembled Markdown note."""
+import re
+
+# Running-head phrases that appear at page tops: "INTRODUCTION xiii",
+# "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR"...
+# Extend per book with --extra-heads, e.g. --extra-heads "MY BOOK TITLE,AUTHOR X".
+NOISE_HEAD_PHRASES = [
+    "INTRODUCTION",
+    "EDITORIAL PREFACE",
+    "GENERAL TABLE OF CONTENTS",
+    "BIBLIOGRAPHY",
+    "INDEX OF NAMES",
+    "GLOSSARY",
+    "FOREWORD",
+    "A. N. AUTHOR",
+    "A. N, AUTHOR",
+]
+
+# Book-specific running heads that carry a page number on the SAME line,
+# e.g. "CHAPTER TITLE ONE 9". Lines starting with a section
+# ordinal ("IV. CHAPTER TITLE TWO 15" from a table of
+# contents) are NOT matched and stay untouched.
+NOISE_RUNNING_HEADS = [
+    "CHAPTER TITLE ONE",
+    "CHAPTER TITLE TWO",
+    "CHAPTER TITLE THREE",
+    "MY BOOK TITLE",
+    "CHAPTER TITLE FOUR",
+]
+
+# Tiny words that may legitimately stand on their own line.
+SAFE_SHORT_WORDS = {
+    "a", "an", "in", "if", "of", "on", "to", "is", "it", "or", "as",
+    "at", "be", "by", "do", "go", "he", "hi", "me", "my", "no", "so",
+    "up", "us", "we", "and", "the", "but", "for", "not", "you", "with",
+    "from", "had", "has", "his", "her", "was", "are", "can", "may",
+    "say", "two", "one", "own", "its", "etc", "ok",
+}
+
+_NUM_HEAD = re.compile(r"^\d{1,3} [A-Z][A-Z ,.]{2,}$")
+_ROMAN_NUM = re.compile(r"^[ivxl]{2,8}$")
+_SYMBOLS = re.compile(r"^[^A-Za-z0-9]{1,8}$")
+_PAGE_TRAIL = re.compile(
+    r"^(?:[XVIxvi]+ )?(?P<body>.+?)(?P<post>[ XVI0-9.'\u2018\u2019xvi]*)[Y]?$")
+
+# Structured/really-typed text keeps these: TOC rows, index rows,
+# cataloguing data, addresses ("P.O. Box 17, 3300 AA ..."). Garble never has
+# them, except a stray ")" which we allow.
+_GARBLE_PUNCT = ".,(;—/"
+_CAPS_RATIO = 0.75  # garble is >=75% capitals; real prose (even caps-heavy
+#                       lines like title attributions) is below that
+
+
+def _caps_garble(s):
+    """Long lines of garbled ALL-CAPS text from page edges/gutter skew, e.g.
+    "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te ...".
+    Distinguishing features vs real caps-heavy content ('Some University
+    A. B. EDITOR'): garble has no fully-lowercase word, no structured
+    punctuation (.,();:—), and ~85% capital letters."""
+    if len(s) < 28 or s[-1] in ".,;:!?…":
+        return False
+    if re.search(r"[%s]" % _GARBLE_PUNCT, s):
+        return False
+    tokens = [t for t in s.split() if re.search(r"[A-Za-z]", t)]
+    if len(tokens) < 3:
+        return False
+    if any(re.fullmatch(r"[a-z]+", t) for t in tokens):
+        return False  # a real lowercase word: "and", "of", "Some"...
+    if not any(re.search(r"[a-z]", t) and re.search(r"[A-Z]", t)
+               for t in tokens):
+        return False  # all-caps lines (part titles, running heads) are
+    #                      handled by other rules, not this one
+    letters = [c for c in s if c.isalpha()]
+    if not letters:
+        return False
+    upper = sum(1 for c in letters if c.isupper())
+    return upper / len(letters) >= _CAPS_RATIO
+
+
+def is_noise_line(s, head_phrases):
+    """Return True when a body line is OCR noise (running head, page num,
+    gutter junk). Never returns True for markdown-structural lines
+    ('#', '*', '!', '[' — headings, emphasis, images, links)."""
+    if not s or s.startswith(("#", "*", "!", "[")):
+        return False
+    # 1. punctuation/symbol-only fragments: "|", "'", "'", "}", ". |"
+    if _SYMBOLS.match(s):
+        return True
+    # 2. bare lowercase roman page numbers: ix, xi, xiv, xx
+    if _ROMAN_NUM.match(s):
+        return True
+    # 3. page number + ALL-CAPS running head: "6 A. N, AUTHOR"
+    if _NUM_HEAD.match(s):
+        return True
+    # 4. known head with a leading/trailing page marker: "INTRODUCTION xiii",
+    #    "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR '"
+    m = _PAGE_TRAIL.match(s)
+    if m and m.group("body") in head_phrases and m.group("body") != s:
+        return True
+    # 5. known running head + page number on the same line (an "i " footnote
+    #    marker or similar junk prefix is tolerated: "i CHAPTER TITLE... 79")
+    s_head = re.sub(r"^[xvi]+ ", "", s)
+    for phrase in NOISE_RUNNING_HEADS:
+        if (s.startswith(phrase + " ") and s[len(phrase) + 1:].isdigit()):
+            return True
+        if (s_head.startswith(phrase + " ")
+                and s_head[len(phrase) + 1:].isdigit()):
+            return True
+    # 8. long caps-garble lines from page edges (see _caps_garble)
+    if _caps_garble(s):
+        return True
+    # 6. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
+    #    "I ee" — no sentence-ending punctuation, not a real short word.
+    if (len(s) <= 8 and re.search(r"[a-z0-9]", s)
+            and s[-1] not in ".,;:!?…\"'\u2019\u201d)}]"
+            and s.lower().strip(" .") not in SAFE_SHORT_WORDS):
+        return True
+    # 7. very short all-caps junk: "G", "Y]", "XII"
+    if len(s) <= 4 and s.isupper():
+        return True
+    return False
+
+
+def cleanup_note(text, extra_heads=(), report=False):
+    """Filter OCR noise lines out of an assembled note. Returns
+    (clean_text, removed_list); with report=False removed_list is [].
+    Preserves YAML frontmatter, headings, and blank-line structure
+    (3+ consecutive blanks collapse to one)."""
+    head_phrases = NOISE_HEAD_PHRASES + list(extra_heads)
+    lines = text.split("\n")
+    out = []
+    removed = []
+    in_frontmatter = False
+    for lineno, raw in enumerate(lines, 1):
+        s = raw.strip()
+        if lineno == 1 and s == "---":
+            in_frontmatter = True
+            out.append(raw)
+            continue
+        if in_frontmatter:
+            out.append(raw)
+            if s == "---":
+                in_frontmatter = False
+            continue
+        if is_noise_line(s, head_phrases):
+            removed.append((lineno, raw))
+            continue
+        out.append(raw)
+    clean = "\n".join(out)
+    clean = re.sub(r"\n{3,}", "\n\n", clean)  # collapse blank runs
+    return clean, removed
