@@ -20,84 +20,85 @@ Other modes:
 import argparse
 import os
 from concurrent.futures import ThreadPoolExecutor
+from ocr_pipeline.config import FilterOnlyConfig, PipelineConfig
 
 from ocr_pipeline.assemble import assemble_note
 from ocr_pipeline.noise_filter import cleanup_note
 from ocr_pipeline.ocr import process_page
 from ocr_pipeline.tools import check_tools, pdf_page_count
+from pathlib import Path
 
 
 def main():
     ap = argparse.ArgumentParser(
         description="OCR a spread-scanned book PDF into a Markdown note.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    ap.add_argument("pdf", nargs="?", help="source PDF (each page = 2 book pages)")
-    ap.add_argument("out_md", nargs="?", help="destination .md path")
-    ap.add_argument("work", nargs="?", help="temp working dir (created if missing)")
-    ap.add_argument("--pages", type=int, default=None,
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    run_pipeline = sub.add_parser("run", help="run pipeline")
+    run_pipeline.add_argument("pdf", help="source PDF (each page = 2 book pages)")
+    run_pipeline.add_argument("out_file", help="destination file path")
+    run_pipeline.add_argument("temp_work_dir", help="temp working dir (created if missing)")
+    run_pipeline.add_argument("--total-pages", type=int,
                     help="total pages (default: detect via pdfinfo)")
-    ap.add_argument("--start", type=int, default=1)
-    ap.add_argument("--end", type=int, default=None,
+    run_pipeline.add_argument("--start", type=int)
+    run_pipeline.add_argument("--end", type=int,
                     help="defaults to --pages")
-    ap.add_argument("--lang", default="eng", help="tesseract language code")
-    ap.add_argument("--title", default=None, help="book title (frontmatter)")
-    ap.add_argument("--author", default=None)
-    ap.add_argument("--source", default=None, help="provenance line")
-    ap.add_argument("--dpi", type=int, default=300)
-    ap.add_argument("--psm", type=int, default=6, help="tesseract page mode")
-    ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--no-header", action="store_true",
+    run_pipeline.add_argument("--format", dest="out_format", choices=["md"],
+                    help="destination file format")
+    run_pipeline.add_argument("--lang", help="tesseract language code")
+    run_pipeline.add_argument("--title", help="book title (frontmatter)")
+    run_pipeline.add_argument("--author", )
+    run_pipeline.add_argument("--source", help="provenance line")
+    run_pipeline.add_argument("--dpi", type=int)
+    run_pipeline.add_argument("--psm", type=int, help="tesseract page mode")
+    run_pipeline.add_argument("--workers", type=int)
+    run_pipeline.add_argument("--no-header", action="store_true",
                     help="skip frontmatter/title in assembled output")
-    ap.add_argument("--filter-only", metavar="FILE",
-                    help="clean OCR noise out of an existing assembled note")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="with --filter-only: only report what would change")
-    ap.add_argument("--extra-heads", default="",
+    run_pipeline.add_argument("--extra-heads",
                     help="comma-separated extra running-head phrases to strip")
+
+    filter_pipeline = sub.add_parser("filter", help="run pipeline")
+    filter_pipeline.add_argument("file", help="file to filter")
+    filter_pipeline.add_argument("--extra-heads",
+                    help="comma-separated extra running-head phrases to strip")
+    filter_pipeline.add_argument("--dry-run", action="store_true",
+                              help="with filter: only report what would change")
     args = ap.parse_args()
+    data = {k: v for k, v in vars(args).items() if k != "command" and v is not None}
+    if args.command == "run":
+        config = PipelineConfig.model_validate(data)
 
-    extra_heads = [h.strip() for h in args.extra_heads.split(",") if h.strip()]
+        check_tools()
 
-    if args.filter_only:
-        path = os.path.abspath(args.filter_only)
-        text = open(path).read()
-        clean, removed = cleanup_note(text, extra_heads=extra_heads, report=True)
-        if args.dry_run:
+        os.makedirs(config.temp_work_dir, exist_ok=True)
+
+        n_pages = config.total_pages or pdf_page_count(config.pdf) or 1
+        start = config.start
+        end = config.end or n_pages
+
+        with ThreadPoolExecutor(max_workers=config.workers) as ex:
+            futures = [ex.submit(process_page, config, p,
+                                 Path(config.temp_work_dir) / f"frag_{p:03d}.txt",
+                                 config.dpi)
+                       for p in range(start, end + 1)]
+            for f in futures:
+                f.result()
+
+        if start == 1 and end == n_pages and not config.no_header:
+            body = assemble_note(config, n_pages, config.extra_heads)
+            with open(config.out_file, "w") as f:
+                f.write(body)
+        print("done pages %d..%d of %d -> %s" % (start, end, n_pages, config.out_file))
+    elif args.command == "filter":
+        config = FilterOnlyConfig.model_validate(data)
+        text = open(config.file).read()
+        clean, removed = cleanup_note(text, config.extra_heads, report = True)
+        if config.dry_run:
             print("would remove %d lines:" % len(removed))
             for n, s in removed:
                 print("  %5d  %r" % (n, s))
         else:
-            open(path, "w").write(clean)
-            print("filtered %s: removed %d lines" % (path, len(removed)))
+            open(config.file, "w").write(clean)
+            print("filtered %s: removed %d lines" % (config.file, len(removed)))
         return
-
-    if not (args.pdf and args.out_md and args.work):
-        ap.error("pdf, out_md and work are required unless --filter-only is used")
-
-    check_tools()
-
-    args.pdf = os.path.abspath(args.pdf)
-    args.out_md = os.path.abspath(args.out_md)
-    args.work = os.path.abspath(args.work)
-    os.makedirs(args.work, exist_ok=True)
-
-    n_pages = args.pages or pdf_page_count(args.pdf) or 1
-    start = args.start
-    end = args.end or n_pages
-
-    if args.title is None:
-        args.title = os.path.splitext(os.path.basename(args.pdf))[0]
-
-    with ThreadPoolExecutor(max_workers=args.workers) as ex:
-        futures = [ex.submit(process_page, args, p,
-                             os.path.join(args.work, "frag_%03d.txt" % p),
-                             args.dpi)
-                   for p in range(start, end + 1)]
-        for f in futures:
-            f.result()
-
-    if start == 1 and end == n_pages and not args.no_header:
-        body = assemble_note(args, n_pages, extra_heads)
-        with open(args.out_md, "w") as f:
-            f.write(body)
-    print("done pages %d..%d of %d -> %s" % (start, end, n_pages, args.out_md))

@@ -1,6 +1,7 @@
 # IDE
 .idea/
 .vscode/
+.mcp.json
 
 # Python
 __pycache__/
@@ -18,6 +19,9 @@ build/
 data/work/
 work/
 out/
+
+# Local working notes
+review.md
 
 # OS
 .DS_Store

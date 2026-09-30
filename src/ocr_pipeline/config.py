@@ -1,5 +1,83 @@
-"""Pipeline configuration models.
+"""Pipeline configuration models."""
 
-Layer 1 (hand-written): PipelineConfig, replacing the argparse.Namespace that
-cli.py currently passes around, goes here.
-"""
+from pathlib import Path
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+
+def _resolve_path(v: Path) -> Path:
+    return v.expanduser().resolve()
+
+ResolvedPath = Annotated[Path, AfterValidator(_resolve_path)]
+OutFormat = Literal["md"]
+
+class _BaseConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    extra_heads: list[str] = Field(default_factory=list)
+
+    @field_validator("extra_heads", mode="before")
+    @classmethod
+    def split_csv(cls, v: object) -> object:
+        return v.split(",") if isinstance(v, str) else v
+
+    @field_validator("extra_heads", mode="after")
+    @classmethod
+    def trim_csv(cls, v: list[str]) -> list[str]:
+        return [h.strip() for h in v if h.strip()]
+
+
+class PipelineConfig(_BaseConfig):
+    pdf: ResolvedPath
+    out_format: OutFormat = "md"
+    out_file: ResolvedPath
+    temp_work_dir: ResolvedPath
+    total_pages: int | None = None
+    start: int = Field(default=1, ge=1)
+    end: int | None = None
+    lang: str = "eng"
+    title: str | None = Field(default=None, validate_default=True)
+    author: str | None = None
+    source: str | None = None
+    dpi: int = Field(default=300, ge=1)
+    psm: int = Field(default=6, ge=0, le=13)
+    workers: int = Field(default=4, ge=1)
+    no_header: bool = False
+
+    @field_validator("title", mode="after")
+    @classmethod
+    def build_title(cls, title: str | None, info: ValidationInfo) -> str | None:
+        if title is None and "pdf" in info.data:
+            pdf: Path = info.data["pdf"]
+            return pdf.stem
+        return title
+
+    @field_validator("out_file", mode="after")
+    @classmethod
+    def out_file_path(cls, v: Path, info: ValidationInfo) -> Path:
+        if (
+            "out_format" in info.data
+            and v.suffix.lower() != f".{info.data['out_format']}"
+        ):
+            return v.with_name(v.name + f".{info.data['out_format']}")
+        return v
+
+    @model_validator(mode="after")
+    def validate_start(self) -> Self:
+        if self.end is not None and self.start > self.end:
+            raise ValueError(f"start ({self.start}) must be <= end ({self.end})")
+        return self
+
+
+class FilterOnlyConfig(_BaseConfig):
+    file: ResolvedPath
+    dry_run: bool = False

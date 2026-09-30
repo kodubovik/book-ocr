@@ -14,6 +14,10 @@ See `CLAUDE.md` for how the work is split between hand-written code (Layer 1)
 and AI-generated code (Layer 2). The structural decisions follow the Obsidian
 note *Python Project Structure & Decisions*.
 
+This README holds architecture and key decisions only. Day-to-day tracking
+(review findings, next steps, baseline numbers, log) lives in the gitignored
+local file `review.md`.
+
 ## Setup
 
 System tools:
@@ -33,12 +37,15 @@ uv run pytest                # tests (none yet)
 ## Usage
 
 ```sh
-uv run ocr-pipeline book.pdf "out/My Book.md" data/work/ \
+uv run ocr-pipeline run book.pdf "out/My Book" data/work/ \
     --title "My Book" --author "Someone" --source "scanned copy" --lang eng
 
-uv run ocr-pipeline --filter-only note.md --dry-run   # preview filter
-uv run ocr-pipeline --filter-only note.md             # clean in place
+uv run ocr-pipeline filter note.md --dry-run   # preview filter
+uv run ocr-pipeline filter note.md             # clean in place
 ```
+
+The output file gets the `--format` extension (`.md`) appended unless its
+name already ends in it: `My Book` → `My Book.md`, `note.txt` → `note.txt.md`.
 
 `uv run python -m ocr_pipeline ...` works too.
 
@@ -50,8 +57,8 @@ Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
 src/ocr_pipeline/
 ├── __init__.py       package marker
 ├── __main__.py       `python -m ocr_pipeline`
-├── cli.py            argparse + orchestration (thread pool over pages)
-├── config.py         PipelineConfig          ← Layer 1, empty
+├── cli.py            argparse subcommands (run / filter) + orchestration
+├── config.py         PipelineConfig, FilterOnlyConfig (Pydantic)
 ├── models.py         shared domain types     ← Layer 1, empty
 ├── tools.py          tesseract/poppler discovery, subprocess helpers
 ├── ocr.py            render + split a spread, tesseract TSV → paragraphs
@@ -83,83 +90,19 @@ tests/                     (empty)
 | 10 | 2026-09-26 | **Add dependencies only when first used**: `pydantic-settings` and `rich` wait | The lockfile reflects what the code actually imports |
 | 11 | 2026-09-26 | **Tooling:** mypy `strict` with the pydantic plugin; ruff rules `E F I UP B SIM`; pytest | Matches the structure note's decision 7 (the Composer-ecosystem equivalents) |
 | 12 | 2026-09-26 | **The `Future` scoping bug in `cli.py` is left in on purpose** | It's a Layer 1 exercise, so it's for you to diagnose, not for Claude to fix |
+| 13 | 2026-09-28 | **Pydantic, not dataclasses, for config.** Models are `frozen=True`, `extra="forbid"` | Config is external input (CLI now, YAML or env later), so it needs validation at the boundary. Frozen because it's shared across worker threads. `forbid` catches typos in field names. |
+| 14 | 2026-09-28 | **Subcommands `run` and `filter`**, one model each (`PipelineConfig`, `FilterOnlyConfig`), with a shared `_BaseConfig` for `extra_heads` | Avoids one model full of fields that are `None` in one mode. Replaces the `--filter-only FILE` flag. |
+| 15 | 2026-09-28 | **The model is the single source of defaults.** argparse options have no defaults, and `None` values are dropped before `model_validate` | The model can be built the same way from YAML or tests. There's no drift between argparse and model defaults. |
+| 16 | 2026-09-28 | **Paths are normalised in the model** with the `ResolvedPath = Annotated[Path, AfterValidator(...)]` type (`expanduser().resolve()`) | Downstream code always gets absolute paths. Replaces the `os.path.abspath` mutations, which frozen models don't allow. |
+| 17 | 2026-09-28 | **`out_file` policy: append the format extension unless the name already ends in it** (case-insensitive); never replace | Never loses part of a name (`Vol. 2` → `Vol. 2.md`, not `Vol.md`), is deterministic, and needs no "real extension?" guessing. Cost: `note.txt` → `note.txt.md`. |
+| 18 | 2026-09-28 | **`total_pages` and `end` hold what the user asked for** (`int \| None`). The actual range is resolved at runtime after `pdfinfo`. The `start <= end` check runs only when `end` is given. | Config holds input, not state the program computes later |
+| 19 | 2026-09-28 | **`title` defaults to the PDF's stem** through a `ValidationInfo` field validator (`validate_default=True`) | The config always holds the final title, so downstream code reads `config.title` |
 
 ---
 
-## Progress
-
-### Month 1 definition of done
-
-- [ ] **Code artifact:** the pipeline passes `mypy --strict` and uses
-  Pydantic/dataclass models instead of loose structures
-- [ ] **Execution artifact:** full book scan produces a clean Markdown note with
-  frontmatter
-- [ ] **Knowledge artifact:** Obsidian note *"Deterministic vs. LLM Boundaries in
-  Document Pipelines"*
-- [ ] **Workload check:** stayed within 2–3 h/day
-
-### Baseline (2026-09-26, after restructure)
-
-- `mypy --strict`: **39 errors in 6 files**. They're nearly all missing
-  annotations: `ocr.py` 12, `tools.py` 10, `cli.py` 7, `noise_filter.py` 5,
-  `assemble.py` 4, `__main__.py` 1.
-- `ruff check`: **24 findings**. 19 are `UP031` (`%`-formatting → f-strings);
-  the rest are unclosed `open()` calls, an unused loop variable and a few
-  small simplifications.
-- The `argparse.Namespace` is passed around as a loose config bag
-  (`process_page(args, ...)`, `make_header(args)`, `assemble_note(args, ...)`).
-- There is no domain model for a spread or its OCR result. Fragments are
-  written straight to disk as strings.
-- The script uses `ThreadPoolExecutor`. Keep it: the CPU work runs in
-  `tesseract` and `pdftoppm` subprocesses, which don't hold the GIL.
-
-### Log
-
-| Date       | Layer | What |
-| ---------- | ----- | ---- |
-| 2026-09-26 | 2     | Scaffolding: `pyproject.toml` (uv, mypy strict, ruff, pytest), `.gitignore`, README, `.python-version` (3.13) |
-| 2026-09-26 | 2     | Restructured into the `src/ocr_pipeline/` package with an `ocr-pipeline` console script and hatchling build. The original script moved to `legacy/`. Output is byte-identical to the legacy script (full OCR and `--filter-only`), checked on a generated sample PDF. Only behaviour change: the tool check now runs from the CLI instead of at import time, so `--filter-only` no longer needs tesseract installed. |
-| 2026-09-26 | 2     | README: added the Decisions table. `CLAUDE.md`: Claude now offers to update the README after major changes and asks first. |
-
----
-
-## Next steps
-
-**Layer 1 (you write it, Claude reviews)**
-
-1. [ ] `PipelineConfig` in `config.py` to replace the `argparse.Namespace`.
-   Decide between Pydantic and a dataclass using your rule: external input or
-   internal state? Consider validation for `dpi`, `psm`, `workers`, and
-   `start <= end`.
-2. [ ] `SpreadResult` in `models.py` for what `process_page` produces (page
-   number, left/right text, failure state) instead of writing raw strings to
-   disk.
-3. [ ] Annotate the core functions: `ocr_tsv`, `is_noise_line`, `_caps_garble`,
-   `cleanup_note`.
-4. [ ] Fix the mypy error in `cli.py:101–102`
-   (`"Future[Any]" has no attribute "write"`). Work out *why* it happens
-   (hint: Python scoping rules and loop variables).
-
-**Layer 2 (Claude writes it)**
-
-- [ ] Annotate the remaining helper functions once the models exist.
-- [ ] Test fixtures: sample tesseract TSV output, plus noise and not-noise lines
-  for `is_noise_line`. Add `"tests"` to mypy `files` once tests exist.
-- [ ] Clean up ruff findings (f-strings, `with open(...)`).
-- [ ] Remove dead parameters: `tool(*homebrew_roots)` and
-  `cleanup_note(report=...)`. Renumber the noise rules in `is_noise_line`
-  (they currently go 1–5, 8, 6, 7).
-- [ ] Add `pydantic-settings` (runtime config) and `rich` (progress bar) when
-  they're first needed, via `uv add`.
-
-**Open design questions** (from *Python Project Structure & Decisions*)
+## Open design questions
 
 - Schema for the per-book template YAML. Where do `NOISE_HEAD_PHRASES` and
   `NOISE_RUNNING_HEADS` live once more than one book exists?
 - When `ocr.py` grows, split it along the four-layer architecture
   (`layer1_image`, `layer2_layout`, `layer3_ocr`).
-
-**Later / reading still open**
-
-- *Fluent Python* ch. 2–3; Karpathy tokenizer video; `tiktoken` notebook
-  (feeds the Theme B note).
