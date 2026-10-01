@@ -17,10 +17,12 @@ from pydantic import (
 def _resolve_path(v: Path) -> Path:
     return v.expanduser().resolve()
 
+
 ResolvedPath = Annotated[Path, AfterValidator(_resolve_path)]
 OutFormat = Literal["md"]
 
-class _BaseConfig(BaseModel):
+
+class BaseConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     extra_heads: list[str] = Field(default_factory=list)
@@ -36,7 +38,7 @@ class _BaseConfig(BaseModel):
         return [h.strip() for h in v if h.strip()]
 
 
-class PipelineConfig(_BaseConfig):
+class PipelineConfig(BaseConfig):
     pdf: ResolvedPath
     out_format: OutFormat = "md"
     out_file: ResolvedPath
@@ -64,6 +66,11 @@ class PipelineConfig(_BaseConfig):
     @field_validator("out_file", mode="after")
     @classmethod
     def out_file_path(cls, v: Path, info: ValidationInfo) -> Path:
+        """Out file path logic
+        - Always keep original extension supplied in out_file argument
+        - If out_format does not match out_file extension, append out_format extension
+        - If out_format do match out_file extension, do nothing
+        """
         if (
             "out_format" in info.data
             and v.suffix.lower() != f".{info.data['out_format']}"
@@ -78,6 +85,6 @@ class PipelineConfig(_BaseConfig):
         return self
 
 
-class FilterOnlyConfig(_BaseConfig):
+class FilterOnlyConfig(BaseConfig):
     file: ResolvedPath
     dry_run: bool = False
