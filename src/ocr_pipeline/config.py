@@ -84,6 +84,12 @@ class PipelineConfig(BaseConfig):
             raise ValueError(f"start ({self.start}) must be <= end ({self.end})")
         return self
 
+    @field_validator("pdf", mode="after")
+    @classmethod
+    def validate_pdf(cls, v: Path) -> Path:
+        if not v.is_file() or v.stat().st_size == 0:
+            raise ValueError(f"PDF ({str(v)}) does not exist or is empty")
+        return v
 
 class FilterOnlyConfig(BaseConfig):
     file: ResolvedPath

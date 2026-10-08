@@ -3,21 +3,29 @@
 Tool paths: prefers PATH lookup, falls back to Homebrew (Intel/ARM: /usr/local,
 /opt/homebrew). Requires poppler (pdftoppm/pdfinfo) + tesseract.
 """
+
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 
-def tool(path, *homebrew_roots):
-    p = shutil.which(path)
-    if p:
-        return p
+def tool(name: str) -> str:
+    """Absolute path of an executable, or the bare name if it can't be found.
+
+    A missing tool is reported by check_tools(), not here, so importing this
+    module never fails.
+    """
+    found = shutil.which(name)
+    if found:
+        return found
     for root in ("/opt/homebrew", "/usr/local"):
-        cand = os.path.join(root, "bin", path)
+        cand = os.path.join(root, "bin", name)
         if os.path.exists(cand):
             return cand
-    return None
+    return name
 
 
 TESS = tool("tesseract")
@@ -26,22 +34,23 @@ PDFINFO = tool("pdfinfo")
 SIPS = "/usr/bin/sips"
 
 
-def check_tools():
+def check_tools() -> None:
     """Exit if a required external tool is missing. Called from the CLI rather
     than at import time, so modules stay importable (e.g. in tests)."""
-    for name, p in (("tesseract", TESS), ("pdftoppm", PDFTOPPM), ("pdfinfo", PDFINFO)):
-        if not p:
-            sys.exit("missing tool: %s (brew install tesseract poppler)" % name)
+    for exe in (TESS, PDFTOPPM, PDFINFO):
+        if shutil.which(exe) is None:
+            sys.exit(f"missing tool: {exe} (brew install tesseract poppler)")
 
 
-def run(cmd):
+def run(cmd: Sequence[str | Path]) -> subprocess.CompletedProcess[str]:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        sys.stderr.write("CMD FAILED: %s\n%s\n" % (" ".join(cmd), r.stderr))
+        joined = " ".join(str(c) for c in cmd)
+        sys.stderr.write(f"CMD FAILED: {joined}\n{r.stderr}\n")
     return r
 
 
-def pdf_page_count(pdf_path):
+def pdf_page_count(pdf_path: Path) -> int | None:
     r = run([PDFINFO, pdf_path])
     for line in r.stdout.splitlines():
         line = line.strip()
@@ -50,7 +59,8 @@ def pdf_page_count(pdf_path):
     return None
 
 
-def page_size(png_path):
+def page_size(png_path: Path) -> tuple[int, int] | None:
+    """Pixel (width, height) of an image, or None if sips can't read it."""
     r = run([SIPS, "-g", "pixelWidth", "-g", "pixelHeight", png_path])
     w = h = None
     for line in r.stdout.splitlines():
@@ -59,4 +69,6 @@ def page_size(png_path):
             w = int(line.split(":")[1].strip())
         elif line.startswith("pixelHeight"):
             h = int(line.split(":")[1].strip())
+    if w is None or h is None:
+        return None
     return w, h

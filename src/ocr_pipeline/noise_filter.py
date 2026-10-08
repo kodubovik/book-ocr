@@ -52,7 +52,7 @@ _CAPS_RATIO = 0.75  # garble is >=75% capitals; real prose (even caps-heavy
 #                       lines like title attributions) is below that
 
 
-def _caps_garble(s):
+def _caps_garble(s: str) -> bool:
     """Long lines of garbled ALL-CAPS text from page edges/gutter skew, e.g.
     "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te ...".
     Distinguishing features vs real caps-heavy content ('Some University
@@ -78,7 +78,7 @@ def _caps_garble(s):
     return upper / len(letters) >= _CAPS_RATIO
 
 
-def is_noise_line(s, head_phrases):
+def is_noise_line(s: str, head_phrases: list[str]) -> bool:
     """Return True when a body line is OCR noise (running head, page num,
     gutter junk). Never returns True for markdown-structural lines
     ('#', '*', '!', '[' — headings, emphasis, images, links)."""
@@ -122,7 +122,7 @@ def is_noise_line(s, head_phrases):
     return False
 
 
-def cleanup_note(text, extra_heads=(), report=False):
+def cleanup_note(text: str, extra_heads: list[str] = (), report: bool = False) -> tuple[str, list[str]]:
     """Filter OCR noise lines out of an assembled note. Returns
     (clean_text, removed_list); with report=False removed_list is [].
     Preserves YAML frontmatter, headings, and blank-line structure
