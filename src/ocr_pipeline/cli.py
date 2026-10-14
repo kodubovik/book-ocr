@@ -29,6 +29,7 @@ from ocr_pipeline.config import BaseConfig, FilterOnlyConfig, PipelineConfig
 from ocr_pipeline.noise_filter import cleanup_note
 from ocr_pipeline.ocr import process_page
 from ocr_pipeline.tools import check_tools, pdf_page_count
+from ocr_pipeline.models import SpreadResult
 
 BasePipelineConfig = TypeVar("BasePipelineConfig", bound=BaseConfig)
 
@@ -106,7 +107,7 @@ def _run_pipeline(config: PipelineConfig) -> None:
     n_pages = config.total_pages or pdf_page_count(config.pdf) or 1
     start = config.start
     end = config.end or n_pages
-
+    orc_results: dict[int, SpreadResult] = {}
     with ThreadPoolExecutor(max_workers=config.workers) as ex:
         futures = [
             ex.submit(
@@ -118,10 +119,11 @@ def _run_pipeline(config: PipelineConfig) -> None:
             for p in range(start, end + 1)
         ]
         for f in futures:
-            f.result()
+            result = f.result()
+            orc_results[result.page] = result
 
     if start == 1 and end == n_pages and not config.no_header:
-        body = assemble_note(config, n_pages)
+        body = assemble_note(config, n_pages, orc_results)
         with open(config.out_file, "w") as out_file:
             out_file.write(body)
     print("done pages %d..%d of %d -> %s" % (start, end, n_pages, config.out_file))
@@ -129,7 +131,7 @@ def _run_pipeline(config: PipelineConfig) -> None:
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
     text = open(config.file).read()
-    clean, removed = cleanup_note(text, config.extra_heads, report=True)
+    clean, removed = cleanup_note(text, config.extra_heads)
     if config.dry_run:
         print("would remove %d lines:" % len(removed))
         for n, s in removed:

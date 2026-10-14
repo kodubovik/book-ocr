@@ -1,6 +1,8 @@
 """Noise filter: strip running heads, page numbers and OCR gutter junk from
 an assembled Markdown note."""
+
 import re
+from collections.abc import Sequence
 
 # Running-head phrases that appear at page tops: "INTRODUCTION xiii",
 # "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR"...
@@ -31,18 +33,62 @@ NOISE_RUNNING_HEADS = [
 
 # Tiny words that may legitimately stand on their own line.
 SAFE_SHORT_WORDS = {
-    "a", "an", "in", "if", "of", "on", "to", "is", "it", "or", "as",
-    "at", "be", "by", "do", "go", "he", "hi", "me", "my", "no", "so",
-    "up", "us", "we", "and", "the", "but", "for", "not", "you", "with",
-    "from", "had", "has", "his", "her", "was", "are", "can", "may",
-    "say", "two", "one", "own", "its", "etc", "ok",
+    "a",
+    "an",
+    "in",
+    "if",
+    "of",
+    "on",
+    "to",
+    "is",
+    "it",
+    "or",
+    "as",
+    "at",
+    "be",
+    "by",
+    "do",
+    "go",
+    "he",
+    "hi",
+    "me",
+    "my",
+    "no",
+    "so",
+    "up",
+    "us",
+    "we",
+    "and",
+    "the",
+    "but",
+    "for",
+    "not",
+    "you",
+    "with",
+    "from",
+    "had",
+    "has",
+    "his",
+    "her",
+    "was",
+    "are",
+    "can",
+    "may",
+    "say",
+    "two",
+    "one",
+    "own",
+    "its",
+    "etc",
+    "ok",
 }
 
 _NUM_HEAD = re.compile(r"^\d{1,3} [A-Z][A-Z ,.]{2,}$")
 _ROMAN_NUM = re.compile(r"^[ivxl]{2,8}$")
 _SYMBOLS = re.compile(r"^[^A-Za-z0-9]{1,8}$")
 _PAGE_TRAIL = re.compile(
-    r"^(?:[XVIxvi]+ )?(?P<body>.+?)(?P<post>[ XVI0-9.'\u2018\u2019xvi]*)[Y]?$")
+    r"^(?:[XVIxvi]+ )?(?P<body>.+?)(?P<post>[ XVI0-9.'\u2018\u2019xvi]*)[Y]?$"
+)
 
 # Structured/really-typed text keeps these: TOC rows, index rows,
 # cataloguing data, addresses ("P.O. Box 17, 3300 AA ..."). Garble never has
@@ -67,8 +113,7 @@ def _caps_garble(s: str) -> bool:
         return False
     if any(re.fullmatch(r"[a-z]+", t) for t in tokens):
         return False  # a real lowercase word: "and", "of", "Some"...
-    if not any(re.search(r"[a-z]", t) and re.search(r"[A-Z]", t)
-               for t in tokens):
+    if not any(re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) for t in tokens):
         return False  # all-caps lines (part titles, running heads) are
     #                      handled by other rules, not this one
     letters = [c for c in s if c.isalpha()]
@@ -102,19 +147,21 @@ def is_noise_line(s: str, head_phrases: list[str]) -> bool:
     #    marker or similar junk prefix is tolerated: "i CHAPTER TITLE... 79")
     s_head = re.sub(r"^[xvi]+ ", "", s)
     for phrase in NOISE_RUNNING_HEADS:
-        if (s.startswith(phrase + " ") and s[len(phrase) + 1:].isdigit()):
+        if s.startswith(phrase + " ") and s[len(phrase) + 1 :].isdigit():
             return True
-        if (s_head.startswith(phrase + " ")
-                and s_head[len(phrase) + 1:].isdigit()):
+        if s_head.startswith(phrase + " ") and s_head[len(phrase) + 1 :].isdigit():
             return True
     # 8. long caps-garble lines from page edges (see _caps_garble)
     if _caps_garble(s):
         return True
     # 6. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
     #    "I ee" — no sentence-ending punctuation, not a real short word.
-    if (len(s) <= 8 and re.search(r"[a-z0-9]", s)
-            and s[-1] not in ".,;:!?…\"'\u2019\u201d)}]"
-            and s.lower().strip(" .") not in SAFE_SHORT_WORDS):
+    if (
+        len(s) <= 8
+        and re.search(r"[a-z0-9]", s)
+        and s[-1] not in ".,;:!?…\"'\u2019\u201d)}]"
+        and s.lower().strip(" .") not in SAFE_SHORT_WORDS
+    ):
         return True
     # 7. very short all-caps junk: "G", "Y]", "XII"
     if len(s) <= 4 and s.isupper():
@@ -122,15 +169,17 @@ def is_noise_line(s: str, head_phrases: list[str]) -> bool:
     return False
 
 
-def cleanup_note(text: str, extra_heads: list[str] = (), report: bool = False) -> tuple[str, list[str]]:
+def cleanup_note(
+    text: str, extra_heads: Sequence[str] = ()
+) -> tuple[str, list[tuple[int, str]]]:
     """Filter OCR noise lines out of an assembled note. Returns
-    (clean_text, removed_list); with report=False removed_list is [].
+    (clean_text, removed_list);
     Preserves YAML frontmatter, headings, and blank-line structure
     (3+ consecutive blanks collapse to one)."""
     head_phrases = NOISE_HEAD_PHRASES + list(extra_heads)
     lines = text.split("\n")
     out = []
-    removed = []
+    removed: list[tuple[int, str]] = []
     in_frontmatter = False
     for lineno, raw in enumerate(lines, 1):
         s = raw.strip()

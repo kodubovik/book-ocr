@@ -1,15 +1,17 @@
 """Per-spread OCR: render a PDF page, split it into left/right book pages,
 run tesseract on each half and rebuild paragraph-aware text."""
+
 import contextlib
 import csv
 import io
 from pathlib import Path
 
 from ocr_pipeline.config import PipelineConfig
+from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.tools import PDFTOPPM, TESS, page_size, run
 
 
-def ocr_tsv(img_path: Path|str, lang: str, psm: int|str) -> str:
+def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
     """OCR one half-page image; rebuild paragraphs from tesseract TSV.
 
     quoting=csv.QUOTE_NONE is critical: OCR text containing straight double
@@ -19,8 +21,9 @@ def ocr_tsv(img_path: Path|str, lang: str, psm: int|str) -> str:
     r = run([TESS, img_path, "stdout", "-l", lang, "--psm", str(psm), "tsv"])
     if r.returncode != 0:
         return ""
-    rows = list(csv.DictReader(io.StringIO(r.stdout), delimiter="\t",
-                               quoting=csv.QUOTE_NONE))
+    rows = list(
+        csv.DictReader(io.StringIO(r.stdout), delimiter="\t", quoting=csv.QUOTE_NONE)
+    )
     paras: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
     order = []
     for row in rows:
@@ -57,32 +60,66 @@ def ocr_tsv(img_path: Path|str, lang: str, psm: int|str) -> str:
     return "\n\n".join(out) + "\n"
 
 
-def process_page(config: PipelineConfig, p: int, frag_path: Path) -> None:
-    """Render PDF page p, OCR its left and right halves, write a fragment."""
+def process_page(config: PipelineConfig, p: int, frag_path: Path) -> SpreadResult:
+    """Render PDF page p, OCR its left and right halves, returns SpreadResult"""
     work = config.temp_work_dir
     prefix = work / f"page_{p:03d}"
     full = work / f"page_{p:03d}.png"
     left = work / f"page_{p:03d}_L.png"
     right = work / f"page_{p:03d}_R.png"
-    render = [PDFTOPPM, "-f", str(p), "-l", str(p), "-r", str(config.dpi), "-png",
-              "-singlefile"]
+    render = [
+        PDFTOPPM,
+        "-f",
+        str(p),
+        "-l",
+        str(p),
+        "-r",
+        str(config.dpi),
+        "-png",
+        "-singlefile",
+    ]
     r = run([*render, config.pdf, prefix])
     size = page_size(full) if r.returncode == 0 and full.exists() else None
     if size is None:
-        frag_path.write_text(f"\n## Spread {p}\n\n_[render failed]_")
-        return
+        return SpreadResult(page=p, success=False)
     w, h = size
     half = w // 2
     # pdftoppm -x/-y/-W/-H crop from the TOP-LEFT of the rendered page, so
     # these strips are exact halves. (sips crops from the image CENTER — a
     # subtle trap; each "half" ends up containing parts of both book pages.)
-    run([*render, "-x", "0", "-y", "0", "-W", str(half), "-H", str(h),
-         config.pdf, work / f"page_{p:03d}_L"])
-    run([*render, "-x", str(half), "-y", "0", "-W", str(w - half), "-H", str(h),
-         config.pdf, work / f"page_{p:03d}_R"])
+    run(
+        [
+            *render,
+            "-x",
+            "0",
+            "-y",
+            "0",
+            "-W",
+            str(half),
+            "-H",
+            str(h),
+            config.pdf,
+            work / f"page_{p:03d}_L",
+        ]
+    )
+    run(
+        [
+            *render,
+            "-x",
+            str(half),
+            "-y",
+            "0",
+            "-W",
+            str(w - half),
+            "-H",
+            str(h),
+            config.pdf,
+            work / f"page_{p:03d}_R",
+        ]
+    )
     text_l = ocr_tsv(left, config.lang, config.psm)
     text_r = ocr_tsv(right, config.lang, config.psm)
-    frag_path.write_text(f"\n## Spread {p}\n\n" + text_l + "\n" + text_r)
     for path in (full, left, right):
         with contextlib.suppress(OSError):
             path.unlink()
+    return SpreadResult(page=p, left=text_l, right=text_r, success=True)

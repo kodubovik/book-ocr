@@ -91,6 +91,7 @@ class PipelineConfig(BaseConfig):
             raise ValueError(f"PDF ({str(v)}) does not exist or is empty")
         return v
 
+
 class FilterOnlyConfig(BaseConfig):
     file: ResolvedPath
     dry_run: bool = False

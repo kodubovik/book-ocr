@@ -3,6 +3,7 @@
 import datetime
 
 from ocr_pipeline.config import PipelineConfig
+from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import cleanup_note
 
 
@@ -39,11 +40,13 @@ def make_header(config: PipelineConfig) -> str:
     return "\n".join(lines)
 
 
-def assemble_note(config: PipelineConfig, n_pages: int) -> str:
+def assemble_note(
+    config: PipelineConfig, n_pages: int, ocr_results: dict[int, SpreadResult]
+) -> str:
     """Join the header and every fragment in page order, then noise-filter."""
     parts = [make_header(config)]
     for p in range(1, n_pages + 1):
-        parts.append((config.temp_work_dir / f"frag_{p:03d}.txt").read_text())
+        parts.append(ocr_results[p].to_markdown())
     body = "\n".join(parts)
     body, _ = cleanup_note(body, extra_heads=config.extra_heads)
     return body
