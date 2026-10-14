@@ -1,4 +1,4 @@
-"""Assemble per-spread fragments into one Markdown note with frontmatter."""
+"""Assemble per-spread OCR results into one Markdown note with frontmatter."""
 
 import datetime
 
@@ -40,12 +40,11 @@ def make_header(config: PipelineConfig) -> str:
     return "\n".join(lines)
 
 
-def assemble_note(
-    config: PipelineConfig, n_pages: int, ocr_results: dict[int, SpreadResult]
-) -> str:
-    """Join the header and every fragment in page order, then noise-filter."""
-    parts = [make_header(config)]
-    for p in range(1, n_pages + 1):
+def assemble_note(config: PipelineConfig, ocr_results: dict[int, SpreadResult]) -> str:
+    """Join the header (unless --no-header) and every spread in page order,
+    then noise-filter."""
+    parts = [] if config.no_header else [make_header(config)]
+    for p in sorted(ocr_results):
         parts.append(ocr_results[p].to_markdown())
     body = "\n".join(parts)
     body, _ = cleanup_note(body, extra_heads=config.extra_heads)

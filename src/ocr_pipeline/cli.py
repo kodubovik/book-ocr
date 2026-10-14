@@ -5,17 +5,17 @@ Each PDF page holds two book pages (left/right, scanned as a spread).
 Pipeline per page:
   render at 300 DPI -> split left/right halves with pdftoppm
   -> tesseract each half (TSV mode) -> paragraph-aware text
-  -> per-page markdown fragment -> assemble one note
+  -> one SpreadResult per page -> assemble one note
   -> automatically strip running heads / page numbers / gutter junk.
 
 Example:
-  ocr-pipeline book.pdf "Books/My Book.md" /tmp/ocr_work \
+  ocr-pipeline run book.pdf "Books/My Book.md" /tmp/ocr_work \
       --title "My Book" --author "Someone" \
       --source "scanned copy, 1972 edition" --lang eng
 
 Other modes:
-  ocr-pipeline --filter-only note.md --dry-run   # preview
-  ocr-pipeline --filter-only note.md             # clean in place
+  ocr-pipeline filter note.md --dry-run   # preview
+  ocr-pipeline filter note.md             # clean in place
 """
 
 import argparse
@@ -26,10 +26,10 @@ import pydantic
 
 from ocr_pipeline.assemble import assemble_note
 from ocr_pipeline.config import BaseConfig, FilterOnlyConfig, PipelineConfig
+from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import cleanup_note
 from ocr_pipeline.ocr import process_page
 from ocr_pipeline.tools import check_tools, pdf_page_count
-from ocr_pipeline.models import SpreadResult
 
 BasePipelineConfig = TypeVar("BasePipelineConfig", bound=BaseConfig)
 
@@ -47,7 +47,6 @@ def main() -> None:
 def _prepare_args() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="OCR a spread-scanned book PDF into a Markdown note.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     sub = ap.add_subparsers(dest="command", required=True)
 
@@ -55,7 +54,7 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument("pdf", help="source PDF (each page = 2 book pages)")
     run_pipeline.add_argument(
         "out_file",
-        help="destination file path, can include extension. If extension does not match out_format, append out_format extension",
+        help="destination file; the --format extension is appended if missing",
     )
     run_pipeline.add_argument(
         "temp_work_dir", help="temp working dir (created if missing)"
@@ -63,8 +62,10 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument(
         "--total-pages", type=int, help="total pages (default: detect via pdfinfo)"
     )
-    run_pipeline.add_argument("--start", type=int)
-    run_pipeline.add_argument("--end", type=int, help="defaults to --pages")
+    run_pipeline.add_argument("--start", type=int, help="first page (default: 1)")
+    run_pipeline.add_argument(
+        "--end", type=int, help="last page (default: the last page of the PDF)"
+    )
     run_pipeline.add_argument(
         "--format", dest="out_format", choices=["md"], help="destination file format"
     )
@@ -80,13 +81,15 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument(
         "--no-header",
         action="store_true",
-        help="skip frontmatter/title in assembled output",
+        help="write only the spreads, without frontmatter and title block",
     )
     run_pipeline.add_argument(
         "--extra-heads", help="comma-separated extra running-head phrases to strip"
     )
 
-    filter_pipeline = sub.add_parser("filter", help="run pipeline")
+    filter_pipeline = sub.add_parser(
+        "filter", help="strip OCR noise from an existing note"
+    )
     filter_pipeline.add_argument("file", help="file to filter")
     filter_pipeline.add_argument(
         "--extra-heads", help="comma-separated extra running-head phrases to strip"
@@ -94,7 +97,7 @@ def _prepare_args() -> argparse.ArgumentParser:
     filter_pipeline.add_argument(
         "--dry-run",
         action="store_true",
-        help="with filter: only report what would change",
+        help="only report what would change",
     )
     return ap
 
@@ -107,38 +110,31 @@ def _run_pipeline(config: PipelineConfig) -> None:
     n_pages = config.total_pages or pdf_page_count(config.pdf) or 1
     start = config.start
     end = config.end or n_pages
-    orc_results: dict[int, SpreadResult] = {}
+    ocr_results: dict[int, SpreadResult] = {}
     with ThreadPoolExecutor(max_workers=config.workers) as ex:
-        futures = [
-            ex.submit(
-                process_page,
-                config,
-                p,
-                config.temp_work_dir / f"frag_{p:03d}.txt",
-            )
-            for p in range(start, end + 1)
-        ]
+        futures = [ex.submit(process_page, config, p) for p in range(start, end + 1)]
         for f in futures:
             result = f.result()
-            orc_results[result.page] = result
+            ocr_results[result.page] = result
 
-    if start == 1 and end == n_pages and not config.no_header:
-        body = assemble_note(config, n_pages, orc_results)
-        with open(config.out_file, "w") as out_file:
-            out_file.write(body)
-    print("done pages %d..%d of %d -> %s" % (start, end, n_pages, config.out_file))
+    body = assemble_note(config, ocr_results)
+    with open(config.out_file, "w") as out_file:
+        out_file.write(body)
+    failed = sum(1 for r in ocr_results.values() if not r.success)
+    note = f" ({failed} failed to render)" if failed else ""
+    print(f"done pages {start}..{end} of {n_pages}{note} -> {config.out_file}")
 
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
-    text = open(config.file).read()
+    text = config.file.read_text()
     clean, removed = cleanup_note(text, config.extra_heads)
     if config.dry_run:
-        print("would remove %d lines:" % len(removed))
+        print(f"would remove {len(removed)} lines:")
         for n, s in removed:
-            print("  %5d  %r" % (n, s))
+            print(f"  {n:5d}  {s!r}")
     else:
-        open(config.file, "w").write(clean)
-        print("filtered %s: removed %d lines" % (config.file, len(removed)))
+        config.file.write_text(clean)
+        print(f"filtered {config.file}: removed {len(removed)} lines")
 
 
 def _validate(

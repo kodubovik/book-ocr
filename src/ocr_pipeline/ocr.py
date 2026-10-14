@@ -50,7 +50,7 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
             joined.append(" ".join(words))
         # stitch hyphenated line breaks: "bio-\nlogy" -> "biology"
         stitched: list[str] = []
-        for i, ln in enumerate(joined):
+        for ln in joined:
             if stitched and stitched[-1].endswith("-"):
                 prev = stitched[-1][:-1]
                 stitched[-1] = prev + ln.lstrip()
@@ -60,8 +60,8 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
     return "\n\n".join(out) + "\n"
 
 
-def process_page(config: PipelineConfig, p: int, frag_path: Path) -> SpreadResult:
-    """Render PDF page p, OCR its left and right halves, returns SpreadResult"""
+def process_page(config: PipelineConfig, p: int) -> SpreadResult:
+    """Render PDF page p and OCR its left and right halves."""
     work = config.temp_work_dir
     prefix = work / f"page_{p:03d}"
     full = work / f"page_{p:03d}.png"

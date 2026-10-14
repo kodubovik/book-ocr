@@ -6,8 +6,9 @@ per PDF page.
 
 How the book case works: render each PDF page at 300 DPI with `pdftoppm` →
 split it into left and right halves → run `tesseract` in TSV mode → rebuild
-paragraphs → write a Markdown fragment per spread → assemble one note → strip
-running heads, page numbers and gutter junk.
+paragraphs → one `SpreadResult` per spread → assemble one note → strip
+running heads, page numbers and gutter junk. A spread that fails to render is
+marked `_[render failed]_` in the note, and the run continues.
 
 This is also the Month 1 learning project from the AI Transformation plan.
 See `CLAUDE.md` for how the work is split between hand-written code (Layer 1)
@@ -31,7 +32,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh   # prebuilt uv; `brew install u
 uv sync                      # create .venv, install the package (editable) + dev tools
 uv run mypy                  # strict type check (config in pyproject.toml)
 uv run ruff check .          # lint
-uv run pytest                # tests (none yet)
+uv run pytest                # tests (no tesseract/poppler needed; OCR is stubbed)
 ```
 
 ## Usage
@@ -39,6 +40,9 @@ uv run pytest                # tests (none yet)
 ```sh
 uv run ocr-pipeline run book.pdf "out/My Book" data/work/ \
     --title "My Book" --author "Someone" --source "scanned copy" --lang eng
+
+uv run ocr-pipeline run book.pdf part.md data/work/ --start 10 --end 20   # page range
+uv run ocr-pipeline run book.pdf body.md data/work/ --no-header           # spreads only
 
 uv run ocr-pipeline filter note.md --dry-run   # preview filter
 uv run ocr-pipeline filter note.md             # clean in place
@@ -59,15 +63,18 @@ src/ocr_pipeline/
 ├── __main__.py       `python -m ocr_pipeline`
 ├── cli.py            argparse subcommands (run / filter) + orchestration
 ├── config.py         PipelineConfig, FilterOnlyConfig (Pydantic)
-├── models.py         shared domain types     ← Layer 1, empty
+├── models.py         SpreadResult: one spread's OCR outcome (Layer 1)
 ├── tools.py          tesseract/poppler discovery, subprocess helpers
 ├── ocr.py            render + split a spread, tesseract TSV → paragraphs
 ├── noise_filter.py   running-head / page-number / junk rules
-├── assemble.py       frontmatter + fragments → one note
+├── assemble.py       frontmatter + SpreadResults → one note
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
-tests/                     (empty)
+tests/
+├── conftest.py            shared fixtures (fake `run`, config factory)
+├── fixtures/              sample tesseract TSV
+└── test_*.py              noise rules, ocr_tsv parsing, models, assembly, CLI
 ```
 
 `legacy/` is excluded from mypy and ruff. Leave it untouched.
@@ -85,11 +92,11 @@ tests/                     (empty)
 | 5 | 2026-09-26 | **Keep the original script** in `legacy/`, untouched and excluded from mypy and ruff. The Obsidian vault copy also stays as a historical snapshot. | Reference for how the pipeline behaved before the refactor |
 | 6 | 2026-09-26 | **Only create modules that have real code.** `layer1_image` and `layer2_layout` wait until there's code for them. | Empty files are noise. `ocr.py` gets split along the four-layer architecture when it grows. |
 | 7 | 2026-09-26 | **No side effects on import.** The tool-presence check (`check_tools()`) runs from the CLI, not at module level. | `import` runs the module body. A `sys.exit()` there would break pytest collection and reuse. `--filter-only` no longer needs tesseract. |
-| 8 | 2026-09-26 | **`cli.py` only orchestrates.** Note assembly moved into `assemble.assemble_note()`. | Module-per-responsibility (structure note, decision 3). It's also the future home for `list[SpreadResult] → str`. |
+| 8 | 2026-09-26 | **`cli.py` only orchestrates.** Note assembly moved into `assemble.assemble_note()`. | Module-per-responsibility (structure note, decision 3). Since 2026-10-14 it renders the collected `SpreadResult`s (decision 22). |
 | 9 | 2026-09-26 | **Keep `ThreadPoolExecutor`**, not `ProcessPoolExecutor` | The heavy work runs in `tesseract` and `pdftoppm` subprocesses, which don't hold the GIL. Threads are cheaper and enough. |
 | 10 | 2026-09-26 | **Add dependencies only when first used**: `pydantic-settings` and `rich` wait | The lockfile reflects what the code actually imports |
 | 11 | 2026-09-26 | **Tooling:** mypy `strict` with the pydantic plugin; ruff rules `E F I UP B SIM`; pytest | Matches the structure note's decision 7 (the Composer-ecosystem equivalents) |
-| 12 | 2026-09-26 | **The `Future` scoping bug in `cli.py` is left in on purpose** | It's a Layer 1 exercise, so it's for you to diagnose, not for Claude to fix |
+| 12 | 2026-09-26 | ~~**The `Future` scoping bug in `cli.py` is left in on purpose**~~ Resolved 2026-10-01: fixed as a Layer 1 exercise | It was a Layer 1 exercise, so it was for you to diagnose, not for Claude to fix |
 | 13 | 2026-09-28 | **Pydantic, not dataclasses, for config.** Models are `frozen=True`, `extra="forbid"` | Config is external input (CLI now, YAML or env later), so it needs validation at the boundary. Frozen because it's shared across worker threads. `forbid` catches typos in field names. |
 | 14 | 2026-09-28 | **Subcommands `run` and `filter`**, one model each (`PipelineConfig`, `FilterOnlyConfig`), with a shared `_BaseConfig` for `extra_heads` | Avoids one model full of fields that are `None` in one mode. Replaces the `--filter-only FILE` flag. |
 | 15 | 2026-09-28 | **The model is the single source of defaults.** argparse options have no defaults, and `None` values are dropped before `model_validate` | The model can be built the same way from YAML or tests. There's no drift between argparse and model defaults. |
@@ -97,6 +104,9 @@ tests/                     (empty)
 | 17 | 2026-09-28 | **`out_file` policy: append the format extension unless the name already ends in it** (case-insensitive); never replace | Never loses part of a name (`Vol. 2` → `Vol. 2.md`, not `Vol.md`), is deterministic, and needs no "real extension?" guessing. Cost: `note.txt` → `note.txt.md`. |
 | 18 | 2026-09-28 | **`total_pages` and `end` hold what the user asked for** (`int \| None`). The actual range is resolved at runtime after `pdfinfo`. The `start <= end` check runs only when `end` is given. | Config holds input, not state the program computes later |
 | 19 | 2026-09-28 | **`title` defaults to the PDF's stem** through a `ValidationInfo` field validator (`validate_default=True`) | The config always holds the final title, so downstream code reads `config.title` |
+| 20 | 2026-10-14 | **`SpreadResult` is a frozen stdlib `@dataclass`**, not Pydantic | It's built by our own code from values that are already trusted, so there's no boundary to validate. mypy checks the types statically instead of Pydantic coercing them at runtime. Frozen, with immutable field types, because results cross threads through futures. Pydantic (`BaseModel`) would earn its place only if results were persisted and read back (see decision 22). |
+| 21 | 2026-10-14 | **A failed spread is data, not an exception**: `SpreadResult.success: bool` (required, no default), with `left`/`right` as plain `str` | A render failure is an expected outcome of OCR-ing a book. Raising would make `f.result()` abort the whole run at the first bad page. One flag is the single source of truth (no `None` texts or error lists that could contradict it). It becomes a `Literal`/`Enum` once a second failure kind is detected. |
+| 22 | 2026-10-14 | **No intermediate fragment files.** `process_page` returns its result, every run writes the note for the requested range (partial runs included), and `--no-header` writes only the spreads. Only page images go through the work dir. | Nothing ever reused the old `frag_*.txt` files, so a partial run did the OCR work and threw it away. Images must be files, because `pdftoppm` and `tesseract` are separate processes. Resumable runs (a JSON cache of results) are possible later, but not needed yet. |
 
 ---
 

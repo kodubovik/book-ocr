@@ -1,0 +1,92 @@
+"""Assembly and CLI wiring, with rendering/OCR stubbed out (no tools needed)."""
+
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from ocr_pipeline import cli
+from ocr_pipeline.assemble import assemble_note
+from ocr_pipeline.config import PipelineConfig
+from ocr_pipeline.models import SpreadResult
+
+
+def _fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
+    if p == 3:
+        return SpreadResult(page=p, success=False)
+    return SpreadResult(page=p, success=True, left=f"Left {p}.", right=f"Right {p}.")
+
+
+@pytest.fixture
+def stub_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 3-page book whose page 3 fails to render."""
+    monkeypatch.setattr(cli, "check_tools", lambda: None)
+    monkeypatch.setattr(cli, "pdf_page_count", lambda pdf: 3)
+    monkeypatch.setattr(cli, "process_page", _fake_process_page)
+
+
+def test_assemble_note_orders_spreads_by_page(
+    make_config: Callable[..., PipelineConfig],
+) -> None:
+    results = {p: _fake_process_page(make_config(), p) for p in (2, 1)}
+    note = assemble_note(make_config(), results)
+    assert note.startswith("---\ntitle: Sample Book\n")
+    assert note.index("## Spread 1") < note.index("## Spread 2")
+
+
+def test_assemble_note_without_header(
+    make_config: Callable[..., PipelineConfig],
+) -> None:
+    results = {1: _fake_process_page(make_config(), 1)}
+    note = assemble_note(make_config(no_header=True), results)
+    assert note == "\n## Spread 1\n\nLeft 1.\nRight 1."
+
+
+@pytest.mark.usefixtures("stub_ocr")
+def test_full_run_writes_note_with_failed_spread_marked(
+    make_config: Callable[..., PipelineConfig],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = make_config()
+    cli._run_pipeline(config)
+    note = config.out_file.read_text()
+    assert [f"## Spread {p}" in note for p in (1, 2, 3)] == [True] * 3
+    assert note.endswith("## Spread 3\n\n_[render failed]_")
+    assert "(1 failed to render)" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("stub_ocr")
+def test_partial_run_writes_only_requested_pages(
+    make_config: Callable[..., PipelineConfig],
+) -> None:
+    config = make_config(start=2, end=2)
+    cli._run_pipeline(config)
+    note = config.out_file.read_text()
+    assert "## Spread 2" in note
+    assert "## Spread 1" not in note and "## Spread 3" not in note
+
+
+def test_filter_command_dry_run_reports_without_writing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("Real sentence.\nBIBLIOGRAPHY 139\n")
+    monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note), "--dry-run"])
+    cli.main()
+    assert note.read_text() == "Real sentence.\nBIBLIOGRAPHY 139\n"
+    assert capsys.readouterr().out == (
+        "would remove 1 lines:\n      2  'BIBLIOGRAPHY 139'\n"
+    )
+
+
+def test_filter_command_rewrites_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("Real sentence.\nBIBLIOGRAPHY 139\n")
+    monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note)])
+    cli.main()
+    assert note.read_text() == "Real sentence.\n"

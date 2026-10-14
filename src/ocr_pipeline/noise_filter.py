@@ -106,7 +106,7 @@ def _caps_garble(s: str) -> bool:
     punctuation (.,();:—), and ~85% capital letters."""
     if len(s) < 28 or s[-1] in ".,;:!?…":
         return False
-    if re.search(r"[%s]" % _GARBLE_PUNCT, s):
+    if re.search(f"[{_GARBLE_PUNCT}]", s):
         return False
     tokens = [t for t in s.split() if re.search(r"[A-Za-z]", t)]
     if len(tokens) < 3:
@@ -151,10 +151,10 @@ def is_noise_line(s: str, head_phrases: list[str]) -> bool:
             return True
         if s_head.startswith(phrase + " ") and s_head[len(phrase) + 1 :].isdigit():
             return True
-    # 8. long caps-garble lines from page edges (see _caps_garble)
+    # 6. long caps-garble lines from page edges (see _caps_garble)
     if _caps_garble(s):
         return True
-    # 6. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
+    # 7. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
     #    "I ee" — no sentence-ending punctuation, not a real short word.
     if (
         len(s) <= 8
@@ -163,10 +163,8 @@ def is_noise_line(s: str, head_phrases: list[str]) -> bool:
         and s.lower().strip(" .") not in SAFE_SHORT_WORDS
     ):
         return True
-    # 7. very short all-caps junk: "G", "Y]", "XII"
-    if len(s) <= 4 and s.isupper():
-        return True
-    return False
+    # 8. very short all-caps junk: "G", "Y]", "XII"
+    return len(s) <= 4 and s.isupper()
 
 
 def cleanup_note(
