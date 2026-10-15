@@ -24,7 +24,7 @@ from typing import Any, TypeVar
 
 import pydantic
 
-from ocr_pipeline.assemble import assemble_note
+from ocr_pipeline.assemble import assemble_note, removal_record, write_removal_record
 from ocr_pipeline.config import BaseConfig, FilterOnlyConfig, PipelineConfig
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import cleanup_note
@@ -117,12 +117,13 @@ def _run_pipeline(config: PipelineConfig) -> None:
             result = f.result()
             ocr_results[result.page] = result
 
-    body = assemble_note(config, ocr_results)
-    with open(config.out_file, "w") as out_file:
-        out_file.write(body)
+    note, removed = assemble_note(config, ocr_results)
+    config.out_file.write_text(note)
+    record = write_removal_record(config.out_file, "run", removed, append=False)
     failed = sum(1 for r in ocr_results.values() if not r.success)
-    note = f" ({failed} failed to render)" if failed else ""
-    print(f"done pages {start}..{end} of {n_pages}{note} -> {config.out_file}")
+    failed_msg = f" ({failed} failed to render)" if failed else ""
+    print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
+    print(f"removed {len(removed)} noise lines, listed in {record}")
 
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
@@ -134,7 +135,12 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
             print(f"  {n:5d}  {s!r}")
     else:
         config.file.write_text(clean)
-        print(f"filtered {config.file}: removed {len(removed)} lines")
+        record = write_removal_record(
+            config.file, "filter", removal_record(text, removed), append=True
+        )
+        print(
+            f"filtered {config.file}: removed {len(removed)} lines, listed in {record}"
+        )
 
 
 def _validate(

@@ -1,5 +1,6 @@
 """Assembly and CLI wiring, with rendering/OCR stubbed out (no tools needed)."""
 
+import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ocr_pipeline import cli
-from ocr_pipeline.assemble import assemble_note
+from ocr_pipeline.assemble import assemble_note, record_path, removal_record
 from ocr_pipeline.config import PipelineConfig
 from ocr_pipeline.models import SpreadResult
 
@@ -15,7 +16,9 @@ from ocr_pipeline.models import SpreadResult
 def _fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
     if p == 3:
         return SpreadResult(page=p, success=False)
-    return SpreadResult(page=p, success=True, left=f"Left {p}.", right=f"Right {p}.")
+    # each successful spread carries one running head the filter must remove
+    left = f"Left {p}.\nBIBLIOGRAPHY {100 + p}"
+    return SpreadResult(page=p, success=True, left=left, right=f"Right {p}.")
 
 
 @pytest.fixture
@@ -30,7 +33,7 @@ def test_assemble_note_orders_spreads_by_page(
     make_config: Callable[..., PipelineConfig],
 ) -> None:
     results = {p: _fake_process_page(make_config(), p) for p in (2, 1)}
-    note = assemble_note(make_config(), results)
+    note, _ = assemble_note(make_config(), results)
     assert note.startswith("---\ntitle: Sample Book\n")
     assert note.index("## Spread 1") < note.index("## Spread 2")
 
@@ -39,8 +42,29 @@ def test_assemble_note_without_header(
     make_config: Callable[..., PipelineConfig],
 ) -> None:
     results = {1: _fake_process_page(make_config(), 1)}
-    note = assemble_note(make_config(no_header=True), results)
+    note, _ = assemble_note(make_config(no_header=True), results)
     assert note == "\n## Spread 1\n\nLeft 1.\nRight 1."
+
+
+def test_removal_record_attaches_the_spread_of_each_removed_line() -> None:
+    text = "intro\n## Spread 4\nkept\nG\n## Spread 5\nXII"
+    removed = [(4, "G"), (6, "XII")]
+    assert removal_record(text, removed) == [
+        {"spread": 4, "line": 4, "text": "G"},
+        {"spread": 5, "line": 6, "text": "XII"},
+    ]
+
+
+def test_removal_record_before_any_spread_has_no_spread() -> None:
+    assert removal_record("G\n## Spread 1", [(1, "G")]) == [
+        {"spread": None, "line": 1, "text": "G"}
+    ]
+
+
+def test_record_path_sits_next_to_the_note() -> None:
+    assert record_path(Path("/v/Books/Vol. 2.md")) == Path(
+        "/v/Books/Vol. 2.removed.json"
+    )
 
 
 @pytest.mark.usefixtures("stub_ocr")
@@ -54,6 +78,26 @@ def test_full_run_writes_note_with_failed_spread_marked(
     assert [f"## Spread {p}" in note for p in (1, 2, 3)] == [True] * 3
     assert note.endswith("## Spread 3\n\n_[render failed]_")
     assert "(1 failed to render)" in capsys.readouterr().out
+    record = json.loads(record_path(config.out_file).read_text())
+    assert record["note"] == "out.md"
+    [entry] = record["runs"]
+    assert entry["command"] == "run"
+    assert [(r["spread"], r["text"]) for r in entry["removed"]] == [
+        (1, "BIBLIOGRAPHY 101"),
+        (2, "BIBLIOGRAPHY 102"),
+    ]
+    assert "BIBLIOGRAPHY" not in note
+
+
+@pytest.mark.usefixtures("stub_ocr")
+def test_a_new_run_replaces_the_record(
+    make_config: Callable[..., PipelineConfig],
+) -> None:
+    config = make_config()
+    cli._run_pipeline(config)
+    cli._run_pipeline(config)
+    record = json.loads(record_path(config.out_file).read_text())
+    assert len(record["runs"]) == 1
 
 
 @pytest.mark.usefixtures("stub_ocr")
@@ -77,6 +121,7 @@ def test_filter_command_dry_run_reports_without_writing(
     monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note), "--dry-run"])
     cli.main()
     assert note.read_text() == "Real sentence.\nBIBLIOGRAPHY 139\n"
+    assert not record_path(note).exists()
     assert capsys.readouterr().out == (
         "would remove 1 lines:\n      2  'BIBLIOGRAPHY 139'\n"
     )
@@ -90,3 +135,18 @@ def test_filter_command_rewrites_file(
     monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note)])
     cli.main()
     assert note.read_text() == "Real sentence.\n"
+
+
+def test_filter_command_appends_to_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("## Spread 7\nReal sentence.\nBIBLIOGRAPHY 139\n")
+    monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note)])
+    cli.main()
+    note.write_text(note.read_text() + "XII\n")
+    cli.main()
+    runs = json.loads(record_path(note).read_text())["runs"]
+    assert [r["command"] for r in runs] == ["filter", "filter"]
+    assert runs[0]["removed"] == [{"spread": 7, "line": 3, "text": "BIBLIOGRAPHY 139"}]
+    assert runs[1]["removed"] == [{"spread": 7, "line": 3, "text": "XII"}]

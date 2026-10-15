@@ -15,7 +15,9 @@ See `CLAUDE.md` for how the work is split between hand-written code (Layer 1)
 and AI-generated code (Layer 2). The structural decisions follow the Obsidian
 note *Python Project Structure & Decisions*.
 
-This README holds architecture and key decisions only. Day-to-day tracking
+This README holds architecture and key decisions only. How the code compares
+with the target design in the vault (layers → modules, data path, prioritised
+gaps) is in [`docs/architecture.md`](docs/architecture.md). Day-to-day tracking
 (review findings, next steps, baseline numbers, log) lives in the gitignored
 local file `review.md`.
 
@@ -51,6 +53,10 @@ uv run ocr-pipeline filter note.md             # clean in place
 The output file gets the `--format` extension (`.md`) appended unless its
 name already ends in it: `My Book` → `My Book.md`, `note.txt` → `note.txt.md`.
 
+Each `run` also writes `<note>.removed.json` next to the note: every line the
+noise filter removed, with its spread and line number. `filter` adds a new run
+to that file instead of replacing it.
+
 `uv run python -m ocr_pipeline ...` works too.
 
 Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
@@ -71,6 +77,8 @@ src/ocr_pipeline/
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
+docs/
+└── architecture.md        target design vs. as-built, prioritised gaps
 tests/
 ├── conftest.py            shared fixtures (fake `run`, config factory)
 ├── fixtures/              sample tesseract TSV
@@ -107,6 +115,7 @@ tests/
 | 20 | 2026-10-14 | **`SpreadResult` is a frozen stdlib `@dataclass`**, not Pydantic | It's built by our own code from values that are already trusted, so there's no boundary to validate. mypy checks the types statically instead of Pydantic coercing them at runtime. Frozen, with immutable field types, because results cross threads through futures. Pydantic (`BaseModel`) would earn its place only if results were persisted and read back (see decision 22). |
 | 21 | 2026-10-14 | **A failed spread is data, not an exception**: `SpreadResult.success: bool` (required, no default), with `left`/`right` as plain `str` | A render failure is an expected outcome of OCR-ing a book. Raising would make `f.result()` abort the whole run at the first bad page. One flag is the single source of truth (no `None` texts or error lists that could contradict it). It becomes a `Literal`/`Enum` once a second failure kind is detected. |
 | 22 | 2026-10-14 | **No intermediate fragment files.** `process_page` returns its result, every run writes the note for the requested range (partial runs included), and `--no-header` writes only the spreads. Only page images go through the work dir. | Nothing ever reused the old `frag_*.txt` files, so a partial run did the OCR work and threw it away. Images must be files, because `pdftoppm` and `tesseract` are separate processes. Resumable runs (a JSON cache of results) are possible later, but not needed yet. |
+| 23 | 2026-10-15 | **Every removal by the noise filter is recorded** in `<note>.removed.json` (spread, line number in the unfiltered text, the line). `run` replaces the record; `filter` appends a run. | The vault design excludes noise at assembly, non-destructively, so Layer 4 can recover wrong removals. Without a record there's nothing to recover from (architecture gap 1). JSON, because Layer 4 will read it. |
 
 ---
 
