@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Callable
 
 import pytest
@@ -23,8 +24,9 @@ def test_ocr_tsv_rebuilds_paragraphs(
     )
 
 
-def test_ocr_tsv_returns_empty_string_when_tesseract_fails(
+def test_ocr_tsv_raises_when_tesseract_fails(
     monkeypatch: pytest.MonkeyPatch, fake_run: Callable[..., FakeRun]
 ) -> None:
     monkeypatch.setattr(ocr, "run", fake_run("garbage", returncode=1))
-    assert ocr.ocr_tsv("half.png", "eng", 6) == ""
+    with pytest.raises(subprocess.CalledProcessError):
+        ocr.ocr_tsv("half.png", "eng", 6)

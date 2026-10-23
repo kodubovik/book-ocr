@@ -12,6 +12,7 @@ class SpreadResult:
     success: bool
     left: str = ""
     right: str = ""
+    error: str = ""
 
     def to_markdown(self) -> str:
         text: str = ""

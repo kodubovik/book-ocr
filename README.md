@@ -37,6 +37,11 @@ uv run ruff check .          # lint
 uv run pytest                # tests (no tesseract/poppler needed; OCR is stubbed)
 ```
 
+Before asking for a review, run `./check.sh`. It runs ruff (lint and format),
+mypy and pytest, then a smoke run with the real tools on a generated 2-page
+PDF: a normal run, a tesseract failure and a page past the end. It exits 1 if
+any step fails. `./check.sh --no-smoke` skips the real-tool run.
+
 ## Usage
 
 ```sh
@@ -83,6 +88,7 @@ tests/
 ├── conftest.py            shared fixtures (fake `run`, config factory)
 ├── fixtures/              sample tesseract TSV
 └── test_*.py              noise rules, ocr_tsv parsing, models, assembly, CLI
+check.sh                   pre-review gate: lint, types, tests, real-tool smoke run
 ```
 
 `legacy/` is excluded from mypy and ruff. Leave it untouched.
@@ -116,6 +122,7 @@ tests/
 | 21 | 2026-10-14 | **A failed spread is data, not an exception**: `SpreadResult.success: bool` (required, no default), with `left`/`right` as plain `str` | A render failure is an expected outcome of OCR-ing a book. Raising would make `f.result()` abort the whole run at the first bad page. One flag is the single source of truth (no `None` texts or error lists that could contradict it). It becomes a `Literal`/`Enum` once a second failure kind is detected. |
 | 22 | 2026-10-14 | **No intermediate fragment files.** `process_page` returns its result, every run writes the note for the requested range (partial runs included), and `--no-header` writes only the spreads. Only page images go through the work dir. | Nothing ever reused the old `frag_*.txt` files, so a partial run did the OCR work and threw it away. Images must be files, because `pdftoppm` and `tesseract` are separate processes. Resumable runs (a JSON cache of results) are possible later, but not needed yet. |
 | 23 | 2026-10-15 | **Every removal by the noise filter is recorded** in `<note>.removed.json` (spread, line number in the unfiltered text, the line). `run` replaces the record; `filter` appends a run. | The vault design excludes noise at assembly, non-destructively, so Layer 4 can recover wrong removals. Without a record there's nothing to recover from (architecture gap 1). JSON, because Layer 4 will read it. |
+| 24 | 2026-10-22 | **Tool failures are exceptions inside a spread, data outside it.** The tool helpers raise (`ToolError`, or `CalledProcessError` from `run(cmd, check=True)`), and `process_page` catches them once and returns `SpreadResult(success=False, error=…)`. `run()` raises only when the caller opts in with `check=True`. Refines 21. | A bare flag hid which command failed and why, and checking the result after every command was noise. Catching inside `process_page` keeps 21's guarantee that one bad page never aborts the run. An opt-in `check` keeps the other callers of `run()` (`page_size`, `pdf_page_count`) from turning into uncaught tracebacks. |
 
 ---
 
@@ -123,5 +130,13 @@ tests/
 
 - Schema for the per-book template YAML. Where do `NOISE_HEAD_PHRASES` and
   `NOISE_RUNNING_HEADS` live once more than one book exists?
+- Multi-language books (e.g. the Spanish poem in Maturana). OCR side:
+  tesseract takes several languages at once (`--lang eng+spa`), which
+  fixed every Spanish misread on the one page tried (2026-10-19); its
+  effect on the English text needs the evaluation harness. Word-check
+  side, for the future audit layer: (a) one merged word list per book
+  (its languages plus a glossary of terms and names), or (b) a language
+  per block, set in the template or detected. Leaning (a) first; (b)
+  only if measurement shows (a) letting misreads through.
 - When `ocr.py` grows, split it along the four-layer architecture
   (`layer1_image`, `layer2_layout`, `layer3_ocr`).

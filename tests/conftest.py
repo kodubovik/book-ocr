@@ -26,7 +26,11 @@ def fake_run() -> Callable[[str, int], FakeRun]:
     """Build a stand-in for tools.run that returns canned stdout."""
 
     def make(stdout: str, returncode: int = 0) -> FakeRun:
-        def run(cmd: Sequence[str | Path]) -> subprocess.CompletedProcess[str]:
+        def run(
+            cmd: Sequence[str | Path], check: bool = False
+        ) -> subprocess.CompletedProcess[str]:
+            if check and returncode != 0:
+                raise subprocess.CalledProcessError(returncode, list(cmd), stdout, "")
             return subprocess.CompletedProcess(list(cmd), returncode, stdout, "")
 
         return run

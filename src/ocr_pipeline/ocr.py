@@ -5,10 +5,12 @@ import contextlib
 import csv
 import io
 from pathlib import Path
+from collections.abc import Sequence
+import subprocess
 
 from ocr_pipeline.config import PipelineConfig
 from ocr_pipeline.models import SpreadResult
-from ocr_pipeline.tools import PDFTOPPM, TESS, page_size, run
+from ocr_pipeline.tools import PDFTOPPM, TESS, page_size, run, ToolError
 
 
 def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
@@ -18,9 +20,7 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
     quotes would otherwise make csv swallow the rest of the TSV as one quoted
     field, leaking raw tab-separated rows into the note.
     """
-    r = run([TESS, img_path, "stdout", "-l", lang, "--psm", str(psm), "tsv"])
-    if r.returncode != 0:
-        return ""
+    r = run([TESS, img_path, "stdout", "-l", lang, "--psm", str(psm), "tsv"], True)
     rows = list(
         csv.DictReader(io.StringIO(r.stdout), delimiter="\t", quoting=csv.QUOTE_NONE)
     )
@@ -61,34 +61,31 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
 
 
 def process_page(config: PipelineConfig, p: int) -> SpreadResult:
-    """Render PDF page p and OCR its left and right halves."""
-    work = config.temp_work_dir
-    prefix = work / f"page_{p:03d}"
-    full = work / f"page_{p:03d}.png"
-    left = work / f"page_{p:03d}_L.png"
-    right = work / f"page_{p:03d}_R.png"
-    render = [
-        PDFTOPPM,
-        "-f",
-        str(p),
-        "-l",
-        str(p),
-        "-r",
-        str(config.dpi),
-        "-png",
-        "-singlefile",
-    ]
-    r = run([*render, config.pdf, prefix])
-    size = page_size(full) if r.returncode == 0 and full.exists() else None
-    if size is None:
-        return SpreadResult(page=p, success=False)
-    w, h = size
-    half = w // 2
-    # pdftoppm -x/-y/-W/-H crop from the TOP-LEFT of the rendered page, so
-    # these strips are exact halves. (sips crops from the image CENTER — a
-    # subtle trap; each "half" ends up containing parts of both book pages.)
-    run(
-        [
+    try:
+        """Render PDF page p and OCR its left and right halves."""
+        work = config.temp_work_dir
+        prefix = work / f"page_{p:03d}"
+        full = work / f"page_{p:03d}.png"
+        left = work / f"page_{p:03d}_L.png"
+        right = work / f"page_{p:03d}_R.png"
+        render = [
+            PDFTOPPM,
+            "-f",
+            str(p),
+            "-l",
+            str(p),
+            "-r",
+            str(config.dpi),
+            "-png",
+            "-singlefile",
+        ]
+        _pdf_to_image([*render, config.pdf, prefix], full)
+        w, h = page_size(full)
+        half = w // 2
+        # pdftoppm -x/-y/-W/-H crop from the TOP-LEFT of the rendered page, so
+        # these strips are exact halves. (sips crops from the image CENTER — a
+        # subtle trap; each "half" ends up containing parts of both book pages.)
+        _pdf_to_image([
             *render,
             "-x",
             "0",
@@ -100,10 +97,8 @@ def process_page(config: PipelineConfig, p: int) -> SpreadResult:
             str(h),
             config.pdf,
             work / f"page_{p:03d}_L",
-        ]
-    )
-    run(
-        [
+        ], left)
+        _pdf_to_image([
             *render,
             "-x",
             str(half),
@@ -115,11 +110,21 @@ def process_page(config: PipelineConfig, p: int) -> SpreadResult:
             str(h),
             config.pdf,
             work / f"page_{p:03d}_R",
-        ]
-    )
-    text_l = ocr_tsv(left, config.lang, config.psm)
-    text_r = ocr_tsv(right, config.lang, config.psm)
-    for path in (full, left, right):
-        with contextlib.suppress(OSError):
-            path.unlink()
-    return SpreadResult(page=p, left=text_l, right=text_r, success=True)
+        ], right)
+
+        text_l = ocr_tsv(left, config.lang, config.psm)
+        text_r = ocr_tsv(right, config.lang, config.psm)
+        for path in (full, left, right):
+            with contextlib.suppress(OSError):
+                path.unlink()
+        return SpreadResult(page=p, left=text_l, right=text_r, success=True)
+    except subprocess.CalledProcessError as e:
+        return SpreadResult(page=p, success=False, error=f"Command {e.cmd}, error {e.stderr}")
+    except ToolError as e:
+        return SpreadResult(page=p, success=False, error=str(e))
+
+def _pdf_to_image(cmd: Sequence[str | Path], out_path: Path) -> None:
+    run(cmd, True)
+    if not out_path.exists():
+        raise ToolError(f"{out_path} can not write image")
+    return None

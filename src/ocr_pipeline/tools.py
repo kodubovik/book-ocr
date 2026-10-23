@@ -42,12 +42,20 @@ def check_tools() -> None:
             sys.exit(f"missing tool: {exe} (brew install tesseract poppler)")
 
 
-def run(cmd: Sequence[str | Path]) -> subprocess.CompletedProcess[str]:
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        joined = " ".join(str(c) for c in cmd)
-        sys.stderr.write(f"CMD FAILED: {joined}\n{r.stderr}\n")
+def run(cmd: Sequence[str | Path], check: bool = False) -> subprocess.CompletedProcess[str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=check)
+        """Fallback logic to capture stderr when check=False"""
+        if r.returncode != 0 and not check:
+            _print_stderr(cmd, r.stderr)
+    except subprocess.CalledProcessError as e:
+        _print_stderr(cmd, e.stderr)
+        raise
     return r
+
+def _print_stderr(cmd: Sequence[str | Path], error) -> None:
+    joined = " ".join(str(c) for c in cmd)
+    sys.stderr.write(f"CMD FAILED: {joined}\n{error}\n")
 
 
 def pdf_page_count(pdf_path: Path) -> int | None:
@@ -59,9 +67,11 @@ def pdf_page_count(pdf_path: Path) -> int | None:
     return None
 
 
-def page_size(png_path: Path) -> tuple[int, int] | None:
+def page_size(png_path: Path) -> tuple[int, int]:
     """Pixel (width, height) of an image, or None if sips can't read it."""
     r = run([SIPS, "-g", "pixelWidth", "-g", "pixelHeight", png_path])
+    if r.returncode != 0:
+        raise ToolError(f"{png_path} can not get image width and height")
     w = h = None
     for line in r.stdout.splitlines():
         line = line.strip()
@@ -70,5 +80,8 @@ def page_size(png_path: Path) -> tuple[int, int] | None:
         elif line.startswith("pixelHeight"):
             h = int(line.split(":")[1].strip())
     if w is None or h is None:
-        return None
+        raise ToolError(f"{png_path} can not get image width and height")
     return w, h
+
+class ToolError(Exception):
+    """A tool returned an error."""

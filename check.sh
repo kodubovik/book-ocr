@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Pre-review gate: lint, types, tests, and a smoke run with the real tools.
+# Runs every step, prints a summary, exits non-zero if any step failed.
+# Usage: ./check.sh            (all steps)
+#        ./check.sh --no-smoke (skip the real-tool run)
+set -uo pipefail
+cd "$(dirname "$0")"
+
+failed=()
+step() {
+    local name=$1
+    shift
+    echo "== $name"
+    if "$@"; then
+        echo "   ok"
+    else
+        echo "   FAILED"
+        failed+=("$name")
+    fi
+}
+
+step "ruff check" uv run ruff check
+step "ruff format" uv run ruff format --check
+step "mypy" uv run mypy
+step "pytest" uv run pytest -q
+
+smoke() {
+    local tmp
+    tmp=$(mktemp -d)
+    # A 2-page landscape PDF with one line of text on each half.
+    python3 - "$tmp/two.pdf" <<'EOF'
+import sys
+
+objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+kids = []
+for n in (1, 2):
+    content = (f"BT /F1 24 Tf 60 300 Td (Left page {n} text) Tj ET "
+               f"BT /F1 24 Tf 460 300 Td (Right page {n} text) Tj ET")
+    objs.append(f"<< /Length {len(content)} >>\nstream\n{content}\nendstream")
+    objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] "
+                f"/Contents {len(objs)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>")
+    kids.append(len(objs))
+objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>"
+out, offsets = b"%PDF-1.4\n", []
+for i, o in enumerate(objs, 1):
+    offsets.append(len(out))
+    out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+xref = len(out)
+out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+open(sys.argv[1], "wb").write(out)
+EOF
+    local ok=0 out
+    # 1. Happy path: both spreads OCR'd, no failures.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/ok" "$tmp/w1" --dpi 100 --psm 6 2>&1)
+    if [[ $out != *"done pages 1..2 of 2 ->"* ]] || [[ $(grep -c "Right page" "$tmp/ok.md") -ne 2 ]]; then
+        echo "   happy path: unexpected result"; echo "$out" | tail -5; ok=1
+    fi
+    # 2. OCR failure: every spread fails, the run still completes.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/bad" "$tmp/w2" --dpi 100 --lang zzz 2>&1)
+    if [[ $out != *"(2 failed"* ]]; then
+        echo "   tesseract failure: expected '2 failed'"; echo "$out" | tail -5; ok=1
+    fi
+    # 3. Render failure: a page past the end fails alone.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/past" "$tmp/w3" --dpi 100 --total-pages 3 2>&1)
+    if [[ $out != *"(1 failed"* ]]; then
+        echo "   render failure: expected '1 failed'"; echo "$out" | tail -5; ok=1
+    fi
+    rm -rf "$tmp"
+    return $ok
+}
+
+if [[ ${1:-} != "--no-smoke" ]]; then
+    step "smoke run (real tools)" smoke
+fi
+
+echo
+if ((${#failed[@]})); then
+    echo "FAILED: ${failed[*]}"
+    exit 1
+fi
+echo "all checks passed"
