@@ -4,13 +4,13 @@ run tesseract on each half and rebuild paragraph-aware text."""
 import contextlib
 import csv
 import io
-from pathlib import Path
-from collections.abc import Sequence
 import subprocess
+from collections.abc import Sequence
+from pathlib import Path
 
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import SpreadResult
-from ocr_pipeline.tools import PDFTOPPM, TESS, page_size, run, ToolError
+from ocr_pipeline.models import SpreadResult, SpreadStatus
+from ocr_pipeline.tools import PDFTOPPM, TESS, ToolError, page_size, run
 
 
 def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
@@ -61,8 +61,8 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
 
 
 def process_page(config: PipelineConfig, p: int) -> SpreadResult:
+    """Render PDF page p and OCR its left and right halves."""
     try:
-        """Render PDF page p and OCR its left and right halves."""
         work = config.temp_work_dir
         prefix = work / f"page_{p:03d}"
         full = work / f"page_{p:03d}.png"
@@ -85,46 +85,58 @@ def process_page(config: PipelineConfig, p: int) -> SpreadResult:
         # pdftoppm -x/-y/-W/-H crop from the TOP-LEFT of the rendered page, so
         # these strips are exact halves. (sips crops from the image CENTER — a
         # subtle trap; each "half" ends up containing parts of both book pages.)
-        _pdf_to_image([
-            *render,
-            "-x",
-            "0",
-            "-y",
-            "0",
-            "-W",
-            str(half),
-            "-H",
-            str(h),
-            config.pdf,
-            work / f"page_{p:03d}_L",
-        ], left)
-        _pdf_to_image([
-            *render,
-            "-x",
-            str(half),
-            "-y",
-            "0",
-            "-W",
-            str(w - half),
-            "-H",
-            str(h),
-            config.pdf,
-            work / f"page_{p:03d}_R",
-        ], right)
+        _pdf_to_image(
+            [
+                *render,
+                "-x",
+                "0",
+                "-y",
+                "0",
+                "-W",
+                str(half),
+                "-H",
+                str(h),
+                config.pdf,
+                work / f"page_{p:03d}_L",
+            ],
+            left,
+        )
+        _pdf_to_image(
+            [
+                *render,
+                "-x",
+                str(half),
+                "-y",
+                "0",
+                "-W",
+                str(w - half),
+                "-H",
+                str(h),
+                config.pdf,
+                work / f"page_{p:03d}_R",
+            ],
+            right,
+        )
 
         text_l = ocr_tsv(left, config.lang, config.psm)
         text_r = ocr_tsv(right, config.lang, config.psm)
         for path in (full, left, right):
             with contextlib.suppress(OSError):
                 path.unlink()
-        return SpreadResult(page=p, left=text_l, right=text_r, success=True)
+        return SpreadResult(
+            page=p, left=text_l, right=text_r, status=SpreadStatus.SUCCESS
+        )
     except subprocess.CalledProcessError as e:
-        return SpreadResult(page=p, success=False, error=f"Command {e.cmd}, error {e.stderr}")
+        return SpreadResult(
+            page=p,
+            error=f"Command {e.cmd}, error {e.stderr}",
+            status=SpreadStatus.ERROR,
+        )
     except ToolError as e:
-        return SpreadResult(page=p, success=False, error=str(e))
+        return SpreadResult(page=p, error=str(e), status=SpreadStatus.ERROR)
+
 
 def _pdf_to_image(cmd: Sequence[str | Path], out_path: Path) -> None:
     run(cmd, True)
     if not out_path.exists():
-        raise ToolError(f"{out_path} can not write image")
-    return None
+        raise ToolError(f"pdftoppm wrote no file at path {out_path}")

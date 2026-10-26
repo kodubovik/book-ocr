@@ -12,6 +12,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 
+class ToolError(Exception):
+    """A tool returned an error."""
+
+
 def tool(name: str) -> str:
     """Absolute path of an executable, or the bare name if it can't be found.
 
@@ -42,33 +46,35 @@ def check_tools() -> None:
             sys.exit(f"missing tool: {exe} (brew install tesseract poppler)")
 
 
-def run(cmd: Sequence[str | Path], check: bool = False) -> subprocess.CompletedProcess[str]:
+def run(
+    cmd: Sequence[str | Path], check: bool = False
+) -> subprocess.CompletedProcess[str]:
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, check=check)
-        """Fallback logic to capture stderr when check=False"""
-        if r.returncode != 0 and not check:
-            _print_stderr(cmd, r.stderr)
     except subprocess.CalledProcessError as e:
         _print_stderr(cmd, e.stderr)
         raise
+    if r.returncode != 0:
+        _print_stderr(cmd, r.stderr)
     return r
 
-def _print_stderr(cmd: Sequence[str | Path], error) -> None:
+
+def _print_stderr(cmd: Sequence[str | Path], error: str) -> None:
     joined = " ".join(str(c) for c in cmd)
     sys.stderr.write(f"CMD FAILED: {joined}\n{error}\n")
 
 
-def pdf_page_count(pdf_path: Path) -> int | None:
-    r = run([PDFINFO, pdf_path])
+def pdf_page_count(pdf_path: Path) -> int:
+    r = run([PDFINFO, pdf_path], True)
     for line in r.stdout.splitlines():
         line = line.strip()
         if line.lower().startswith("pages:"):
             return int(line.split(":")[1].strip())
-    return None
+    raise ToolError(f"Could not determine page count from pdfinfo for {pdf_path}")
 
 
 def page_size(png_path: Path) -> tuple[int, int]:
-    """Pixel (width, height) of an image, or None if sips can't read it."""
+    """Pixel (width, height) of an image"""
     r = run([SIPS, "-g", "pixelWidth", "-g", "pixelHeight", png_path])
     if r.returncode != 0:
         raise ToolError(f"{png_path} can not get image width and height")
@@ -82,6 +88,3 @@ def page_size(png_path: Path) -> tuple[int, int]:
     if w is None or h is None:
         raise ToolError(f"{png_path} can not get image width and height")
     return w, h
-
-class ToolError(Exception):
-    """A tool returned an error."""

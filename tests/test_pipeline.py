@@ -10,15 +10,18 @@ import pytest
 from ocr_pipeline import cli
 from ocr_pipeline.assemble import assemble_note, record_path, removal_record
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import SpreadResult
+from ocr_pipeline.models import SpreadResult, SpreadStatus
+from ocr_pipeline.tools import ToolError
 
 
 def _fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
     if p == 3:
-        return SpreadResult(page=p, success=False)
+        return SpreadResult(page=p, status=SpreadStatus.ERROR, error="stub failure")
     # each successful spread carries one running head the filter must remove
     left = f"Left {p}.\nBIBLIOGRAPHY {100 + p}"
-    return SpreadResult(page=p, success=True, left=left, right=f"Right {p}.")
+    return SpreadResult(
+        page=p, status=SpreadStatus.SUCCESS, left=left, right=f"Right {p}."
+    )
 
 
 @pytest.fixture
@@ -76,8 +79,8 @@ def test_full_run_writes_note_with_failed_spread_marked(
     cli._run_pipeline(config)
     note = config.out_file.read_text()
     assert [f"## Spread {p}" in note for p in (1, 2, 3)] == [True] * 3
-    assert note.endswith("## Spread 3\n\n_[render failed]_")
-    assert "(1 failed to render)" in capsys.readouterr().out
+    assert note.endswith("## Spread 3\n\n_[failed]_ Reason: [Error Placeholder]")
+    assert "(1 failed to process)" in capsys.readouterr().out
     record = json.loads(record_path(config.out_file).read_text())
     assert record["note"] == "out.md"
     [entry] = record["runs"]
@@ -150,3 +153,17 @@ def test_filter_command_appends_to_the_record(
     assert [r["command"] for r in runs] == ["filter", "filter"]
     assert runs[0]["removed"] == [{"spread": 7, "line": 3, "text": "BIBLIOGRAPHY 139"}]
     assert runs[1]["removed"] == [{"spread": 7, "line": 3, "text": "XII"}]
+
+
+def test_an_unreadable_pdf_stops_the_run_with_a_clean_error(
+    monkeypatch: pytest.MonkeyPatch, make_config: Callable[..., PipelineConfig]
+) -> None:
+    def unreadable(pdf: Path) -> int:
+        raise ToolError(f"Could not determine page count for {pdf}")
+
+    monkeypatch.setattr(cli, "check_tools", lambda: None)
+    monkeypatch.setattr(cli, "pdf_page_count", unreadable)
+    config = make_config(total_pages=1)  # the user's value doesn't skip the check
+    with pytest.raises(SystemExit, match="Could not determine page count"):
+        cli._run_pipeline(config)
+    assert not config.out_file.exists()

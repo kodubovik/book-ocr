@@ -19,7 +19,10 @@ Other modes:
 """
 
 import argparse
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, TypeVar
 
 import pydantic
@@ -29,7 +32,7 @@ from ocr_pipeline.config import BaseConfig, FilterOnlyConfig, PipelineConfig
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import cleanup_note
 from ocr_pipeline.ocr import process_page
-from ocr_pipeline.tools import check_tools, pdf_page_count
+from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count
 
 BasePipelineConfig = TypeVar("BasePipelineConfig", bound=BaseConfig)
 
@@ -107,7 +110,9 @@ def _run_pipeline(config: PipelineConfig) -> None:
 
     config.temp_work_dir.mkdir(parents=True, exist_ok=True)
 
-    n_pages = config.total_pages or pdf_page_count(config.pdf) or 1
+    # Always count pages. Stop processing if PDF is corrupted
+    count_pages = _get_page_count(config.pdf)
+    n_pages = config.total_pages or count_pages
     start = config.start
     end = config.end or n_pages
     ocr_results: dict[int, SpreadResult] = {}
@@ -121,7 +126,7 @@ def _run_pipeline(config: PipelineConfig) -> None:
     config.out_file.write_text(note)
     record = write_removal_record(config.out_file, "run", removed, append=False)
     failed = sum(1 for r in ocr_results.values() if not r.success)
-    failed_msg = f" ({failed} failed to render)" if failed else ""
+    failed_msg = f" ({failed} failed to process)" if failed else ""
     print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
     print(f"removed {len(removed)} noise lines, listed in {record}")
 
@@ -153,3 +158,12 @@ def _validate(
     except pydantic.ValidationError as e:
         ap.error(str(e))
     return config
+
+
+def _get_page_count(path: Path) -> int:
+    try:
+        return pdf_page_count(path)
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"missing tool: {e.stderr} (brew install tesseract poppler)")
+    except ToolError as e:
+        sys.exit(str(e))
