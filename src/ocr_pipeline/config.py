@@ -95,3 +95,24 @@ class PipelineConfig(BaseConfig):
 class FilterOnlyConfig(BaseConfig):
     file: ResolvedPath
     dry_run: bool = False
+
+
+class EvalConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    note: ResolvedPath
+    gold_dir: ResolvedPath
+
+    @field_validator("note", mode="after")
+    @classmethod
+    def validate_note(cls, v: Path) -> Path:
+        if not v.is_file():
+            raise ValueError(f"note ({v}) does not exist")
+        return v
+
+    @field_validator("gold_dir", mode="after")
+    @classmethod
+    def validate_gold_dir(cls, v: Path) -> Path:
+        if not v.is_dir():
+            raise ValueError(f"gold directory ({v}) does not exist")
+        return v

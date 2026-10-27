@@ -1,0 +1,184 @@
+"""Evaluation harness: score a note's spreads against hand-corrected gold.
+
+The gold directory holds, per spread N:
+  spread_NNN.md           the text the note should contain (plain text)
+  spread_NNN.labels.json  optional: {"spread": N, "missed_noise": [...],
+                          "wrongly_removed": [...]}, each entry a whole line
+                          as it appears in the note or the removal record
+Other files (e.g. spread_NNN.layout.md) are ignored.
+
+Text accuracy is CER/WER (metrics.py). Cleaning accuracy comes from the
+labels and `<note>.removed.json`: every removal not labelled as wrongly
+removed counts as correct.
+"""
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from ocr_pipeline.assemble import record_path
+from ocr_pipeline.metrics import Errors, char_errors, word_errors
+
+_SPREAD_HEADING = re.compile(r"^## Spread (\d+)$", re.MULTILINE)
+_GOLD_FILE = re.compile(r"^spread_(\d+)\.md$")
+_LABEL_KEYS = {"spread", "missed_noise", "wrongly_removed"}
+
+
+@dataclass(frozen=True)
+class SpreadScore:
+    spread: int
+    chars: Errors
+    words: Errors
+    removed: int
+    wrongly_removed: int
+    missed_noise: int
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def precision(self) -> float | None:
+        """Of the lines the filter removed, the share that really was noise."""
+        if self.removed == 0:
+            return None
+        return (self.removed - self.wrongly_removed) / self.removed
+
+    @property
+    def recall(self) -> float | None:
+        """Of all the noise lines on the spread, the share the filter removed."""
+        caught = self.removed - self.wrongly_removed
+        if caught + self.missed_noise == 0:
+            return None
+        return caught / (caught + self.missed_noise)
+
+
+def split_spreads(note: str) -> dict[int, str]:
+    """`## Spread N` sections of a note, without their headings; the header
+    before the first spread is dropped."""
+    parts = _SPREAD_HEADING.split(note)
+    return {int(parts[i]): parts[i + 1] for i in range(1, len(parts), 2)}
+
+
+def load_removals(note_path: Path) -> dict[int, list[str]]:
+    """Removed lines per spread, across every run in the removal record."""
+    path = record_path(note_path)
+    if not path.exists():
+        return {}
+    by_spread: dict[int, list[str]] = {}
+    for run in json.loads(path.read_text())["runs"]:
+        for line in run["removed"]:
+            if line["spread"] is not None:
+                by_spread.setdefault(line["spread"], []).append(line["text"])
+    return by_spread
+
+
+def score_spread(
+    spread: int,
+    output: str,
+    gold: str,
+    labels: dict[str, list[str]],
+    removed: list[str],
+) -> SpreadScore:
+    missed = labels.get("missed_noise", [])
+    wrongly = labels.get("wrongly_removed", [])
+    output_lines = {line.strip() for line in output.splitlines()}
+    warnings = [
+        f"missed_noise line not in the note: {line!r}"
+        for line in missed
+        if line.strip() not in output_lines
+    ] + [
+        f"wrongly_removed line not in the removal record: {line!r}"
+        for line in wrongly
+        if line not in removed
+    ]
+    return SpreadScore(
+        spread=spread,
+        chars=char_errors(output, gold),
+        words=word_errors(output, gold),
+        removed=len(removed),
+        wrongly_removed=len(wrongly),
+        missed_noise=len(missed),
+        warnings=tuple(warnings),
+    )
+
+
+def evaluate(note_path: Path, gold_dir: Path) -> list[SpreadScore]:
+    """Score every spread that has gold. Raises ValueError for problems in
+    the gold or labels, so a broken gold file never turns into a score."""
+    spreads = split_spreads(note_path.read_text())
+    removals = load_removals(note_path)
+    scores = []
+    for gold_path in sorted(gold_dir.iterdir()):
+        m = _GOLD_FILE.match(gold_path.name)
+        if not m:
+            continue
+        spread = int(m.group(1))
+        if spread not in spreads:
+            raise ValueError(f"{gold_path.name}: spread {spread} is not in the note")
+        labels = _load_labels(gold_path.with_suffix(".labels.json"), spread)
+        try:
+            score = score_spread(
+                spread,
+                spreads[spread],
+                gold_path.read_text(),
+                labels,
+                removals.get(spread, []),
+            )
+        except ValueError as e:
+            raise ValueError(f"{gold_path.name}: {e}") from e
+        scores.append(score)
+    if not scores:
+        raise ValueError(f"no spread_NNN.md gold files in {gold_dir}")
+    return scores
+
+
+def _load_labels(path: Path, spread: int) -> dict[str, list[str]]:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text())
+    unknown = set(data) - _LABEL_KEYS
+    if unknown:
+        raise ValueError(f"{path.name}: unknown keys {sorted(unknown)}")
+    if data.get("spread", spread) != spread:
+        raise ValueError(f"{path.name}: says spread {data['spread']}")
+    return {k: v for k, v in data.items() if k != "spread"}
+
+
+def format_report(scores: list[SpreadScore]) -> str:
+    """A fixed-width table, one row per spread plus the pooled total."""
+    rows = [("spread", "CER", "WER", "removed", "wrong", "missed", "prec", "recall")]
+    for s in [*scores, _total(scores)] if len(scores) > 1 else scores:
+        label = "total" if s.spread == 0 else str(s.spread)
+        rows.append(
+            (
+                label,
+                _pct(s.chars.rate),
+                _pct(s.words.rate),
+                str(s.removed),
+                str(s.wrongly_removed),
+                str(s.missed_noise),
+                _pct(s.precision),
+                _pct(s.recall),
+            )
+        )
+    lines = ["  ".join(cell.rjust(7) for cell in row) for row in rows]
+    lines += [f"warning: spread {s.spread}: {w}" for s in scores for w in s.warnings]
+    return "\n".join(lines)
+
+
+def _total(scores: list[SpreadScore]) -> SpreadScore:
+    first, *rest = scores
+    chars, words = first.chars, first.words
+    for s in rest:
+        chars, words = chars + s.chars, words + s.words
+    return SpreadScore(
+        spread=0,
+        chars=chars,
+        words=words,
+        removed=sum(s.removed for s in scores),
+        wrongly_removed=sum(s.wrongly_removed for s in scores),
+        missed_noise=sum(s.missed_noise for s in scores),
+    )
+
+
+def _pct(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1%}"

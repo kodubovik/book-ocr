@@ -16,6 +16,7 @@ Example:
 Other modes:
   ocr-pipeline filter note.md --dry-run   # preview
   ocr-pipeline filter note.md             # clean in place
+  ocr-pipeline eval note.md data/gold/    # score against hand-corrected gold
 """
 
 import argparse
@@ -28,13 +29,14 @@ from typing import Any, TypeVar
 import pydantic
 
 from ocr_pipeline.assemble import assemble_note, removal_record, write_removal_record
-from ocr_pipeline.config import BaseConfig, FilterOnlyConfig, PipelineConfig
+from ocr_pipeline.config import EvalConfig, FilterOnlyConfig, PipelineConfig
+from ocr_pipeline.evaluate import evaluate, format_report
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import cleanup_note
 from ocr_pipeline.ocr import process_page
 from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count
 
-BasePipelineConfig = TypeVar("BasePipelineConfig", bound=BaseConfig)
+BasePipelineConfig = TypeVar("BasePipelineConfig", bound=pydantic.BaseModel)
 
 
 def main() -> None:
@@ -45,6 +47,8 @@ def main() -> None:
         _run_pipeline(_validate(ap, PipelineConfig, data))
     elif args.command == "filter":
         _filter_pipeline(_validate(ap, FilterOnlyConfig, data))
+    elif args.command == "eval":
+        _eval_pipeline(_validate(ap, EvalConfig, data))
 
 
 def _prepare_args() -> argparse.ArgumentParser:
@@ -102,6 +106,14 @@ def _prepare_args() -> argparse.ArgumentParser:
         action="store_true",
         help="only report what would change",
     )
+
+    eval_pipeline = sub.add_parser(
+        "eval", help="score a note against hand-corrected gold spreads"
+    )
+    eval_pipeline.add_argument("note", help="note written by `run`")
+    eval_pipeline.add_argument(
+        "gold_dir", help="directory with spread_NNN.md (+ .labels.json) files"
+    )
     return ap
 
 
@@ -146,6 +158,14 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
         print(
             f"filtered {config.file}: removed {len(removed)} lines, listed in {record}"
         )
+
+
+def _eval_pipeline(config: EvalConfig) -> None:
+    try:
+        scores = evaluate(config.note, config.gold_dir)
+    except ValueError as e:
+        sys.exit(f"gold error: {e}")
+    print(format_report(scores))
 
 
 def _validate(
