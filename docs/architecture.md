@@ -15,19 +15,19 @@ Other files have other jobs:
 - **Status, next steps and review findings** go in `review.md` (local).
 - **Design reasoning** (why four layers, build vs. rent) stays in the vault.
 
-Last reviewed: 2026-10-20.
+Last reviewed: 2026-10-28.
 
 ## Layers → modules
 
 | Layer (vault) | Target job | As-built | Status |
 | --- | --- | --- | --- |
-| 1 Physical / image | Deskew, dewarp, crop page edges, denoise. Split spreads | `ocr.process_page`: render with `pdftoppm`, split into exact halves with `pdftoppm -x/-y/-W/-H` | **Split only.** No deskew, crop or denoise. Crop failures go unnoticed (see gap 6) |
+| 1 Physical / image | Deskew, dewarp, crop page edges, denoise. Split spreads | `ocr.process_page`: render with `pdftoppm`, split into exact halves with `pdftoppm -x/-y/-W/-H` | **Split only.** No deskew, crop or denoise. A failed crop gives a failed spread (gap 6, closed) |
 | 2 Layout | Region map with *roles* (running-head band, page-number band, body, footnotes), from a per-book template | Nothing. Running heads are found later by text rules in `noise_filter` | **Missing** |
 | 3 Text + typography | Engine behind an interface: region image → styled lines (`OcrLine`) | `ocr.ocr_tsv`: tesseract TSV → paragraphs as a single `str` | **Works, but loses data** (see gap 2) |
 | — Assembly | Filter at assembly by role, non-destructively | `assemble.assemble_note` + `noise_filter.cleanup_note`: text-only rules on the joined note | **Works; removals recorded** in `<note>.removed.json` (no roles yet, see gap 4) |
 | — LLM evaluator | Deterministic code picks the input (removed lines; later low-confidence lines and non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | Nothing | **Missing** (see gap 7). A batch version of Layer 4's Node 2, without LangGraph or HITL |
 | 4 Audit | LangGraph state machine: anomaly scan → LLM evaluation → HITL triage → frontmatter | Nothing | **Not started** (by design, after Layers 1–3 and the evaluator) |
-| — Evaluation harness | Score output on real pages; compare engines | Unit tests (56) and a synthetic 2-page regression check | **Missing** (see gap 3) |
+| — Evaluation harness | Score output on real pages; compare engines | `evaluate.py` + `metrics.py` (`ocr-pipeline eval`): CER/WER, removal precision/recall and missed noise against 3 local gold spreads; unit tests (97) and a 2-page real-tool smoke run in `check.sh` | **Works** (gap 3, closed). Results: [`evaluation.md`](evaluation.md). No engine comparison yet |
 
 `models.SpreadResult` is the only domain type so far. It's engine-agnostic,
 which is what the Thin-Layer note asks for, but it holds plain strings.
@@ -43,7 +43,7 @@ PDF page ─ pdftoppm ─► PNG halves ─ tesseract TSV ─► str (per half)
                                              └─► removed lines → <note>.removed.json
 ```
 
-**Next** (the evaluator and the harness sit beside the note path and only read it):
+**Next** (the harness is built, the evaluator isn't; both sit beside the note path and only read it):
 
 ```text
 final note ──────────────┐
@@ -71,21 +71,18 @@ priority order.
    real Maturana scan it recorded 245 removals across 82 of 85 spreads, none
    of them real text. Still missing: *which rule* removed each line. That
    comes with roles (gap 4).
-6. **Silent failures.** `process_page` checks only the full-page render. A
-   failed crop or tesseract call gives a spread with missing text but
-   `success=True`. A failed `pdfinfo` becomes a one-page run (`review.md`
-   OCR-3, OCR-4). *Why first:* a harness that scores a pipeline reporting
-   false success is measuring noise.
-3. **No quality measurement.** *What This Tool Is For* marks the claim the
-   project rests on as **[unknown]**: that it beats the general tools on
-   these books. *Thin-Layer* says engine swapping is only meaningful with an
-   evaluation harness. *Step:* hand-corrected gold text for spreads 5 (figure
-   garble), 16 (edge garble) and one clean spread, scored by character and
-   word error rate, plus removal precision/recall and missed noise. It needs
-   only the note text and the removal record, so it doesn't wait for gap 2.
-   It then measures every later change, including the gap 2 refactor. Scans
-   are copyrighted (`*.pdf` is gitignored), so keep the gold local and commit
-   only the harness.
+6. ~~**Silent failures.**~~ **Closed 2026-10-26** (README decision 24). A
+   failed render, crop or tesseract call gives a failed spread with its
+   reason, and the page images are kept. An unreadable PDF stops the run with
+   a one-line error instead of becoming a one-page run.
+3. ~~**No quality measurement.**~~ **Closed 2026-10-28** (README decisions
+   25, 26). `ocr-pipeline eval` scores the note against hand-corrected
+   spreads 5, 16 and 41. Baseline: pooled CER 3.8%, WER 10.4%, removal
+   precision 100%, recall 47.1% (see [`evaluation.md`](evaluation.md)). Not
+   yet: comparing engines or settings (e.g. `eng+spa`). That is what the
+   project's central claim needs (*What This Tool Is For* marks it
+   **[unknown]**: that it beats the general tools on these books), and
+   *Thin-Layer* says engine swapping is only meaningful with a harness.
 2. **Geometry is lost in Layer 3.** `ocr_tsv` reads `block_num`, `par_num`,
    `line_num` and `left` only to sort words, then returns a string. Bounding
    boxes, confidence and tesseract's line structure are gone after that, so
@@ -113,8 +110,9 @@ priority order.
    figure (spread 5, 16 lines around "Metabolites", deleted by hand in the
    vault note) and mixed-case garble at a page edge (spread 16). Neither can
    be caught by more text rules without risking real text. *Parked until
-   after Month 2*, since it isn't on that checklist. The harness will show
-   how much it matters.
+   after Month 2*, since it isn't on that checklist. *Measured
+   (2026-10-28):* the filter never removed real text in the sample, but its
+   recall is 47.1%; 15 of the 18 missed lines are figure garble on spread 5.
 5. **Layer 1 image ops.** Deskew, crop and denoise. Lower priority until the
    harness can show whether they help.
 
@@ -144,5 +142,6 @@ four items listed on 2026-10-15 were fixed in the vault on 2026-10-19.
   Layer 2 the "first gap in `docs/architecture.md`". It's gap 4.
 - **2026-10-19 Month 2 Study and Execution Plan, Theme C** says one line of
   the harness result goes in the repo README. The README holds no status or
-  baseline numbers (`CLAUDE.md`). Where the result goes is still open
-  (`review.md` D-2).
+  baseline numbers (`CLAUDE.md`). Decided 2026-10-28: the result goes in
+  [`evaluation.md`](evaluation.md) (README decision 26), with a pointer from
+  the README. The vault plan still says the README.

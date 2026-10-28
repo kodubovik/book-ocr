@@ -3,8 +3,13 @@
 The gold directory holds, per spread N:
   spread_NNN.md           the text the note should contain (plain text)
   spread_NNN.labels.json  optional: {"spread": N, "missed_noise": [...],
-                          "wrongly_removed": [...]}, each entry a whole line
-                          as it appears in the note or the removal record
+                          "wrongly_removed": [...], "blocks": [...]}; noise
+                          entries are whole lines as they appear in the note or
+                          the removal record. Each block notes a role, e.g.
+                          {"role": "poem", "starts": "first words", "ends":
+                          "last words", "lang": "es", "note": "..."}; only
+                          `role` and `starts` are required. Blocks are checked,
+                          not scored yet (D-6).
 Other files (e.g. spread_NNN.layout.md) are ignored.
 
 Text accuracy is CER/WER (metrics.py). Cleaning accuracy comes from the
@@ -16,13 +21,15 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ocr_pipeline.assemble import record_path
 from ocr_pipeline.metrics import Errors, char_errors, word_errors
 
 _SPREAD_HEADING = re.compile(r"^## Spread (\d+)$", re.MULTILINE)
 _GOLD_FILE = re.compile(r"^spread_(\d+)\.md$")
-_LABEL_KEYS = {"spread", "missed_noise", "wrongly_removed"}
+_LABEL_KEYS = {"spread", "missed_noise", "wrongly_removed", "blocks"}
+_BLOCK_KEYS = {"role", "starts", "ends", "lang", "note"}
 
 
 @dataclass(frozen=True)
@@ -75,21 +82,34 @@ def score_spread(
     spread: int,
     output: str,
     gold: str,
-    labels: dict[str, list[str]],
+    labels: dict[str, Any],
     removed: list[str],
 ) -> SpreadScore:
-    missed = labels.get("missed_noise", [])
-    wrongly = labels.get("wrongly_removed", [])
+    missed: list[str] = labels.get("missed_noise", [])
+    wrongly: list[str] = labels.get("wrongly_removed", [])
+    blocks: list[dict[str, str]] = labels.get("blocks", [])
     output_lines = {line.strip() for line in output.splitlines()}
-    warnings = [
-        f"missed_noise line not in the note: {line!r}"
-        for line in missed
-        if line.strip() not in output_lines
-    ] + [
-        f"wrongly_removed line not in the removal record: {line!r}"
-        for line in wrongly
-        if line not in removed
-    ]
+    # anchors may point into the gold, or into the output for removed blocks
+    either = (" ".join(output.split()), " ".join(gold.split()))
+    warnings = (
+        [
+            f"missed_noise line not in the note: {line!r}"
+            for line in missed
+            if line.strip() not in output_lines
+        ]
+        + [
+            f"wrongly_removed line not in the removal record: {line!r}"
+            for line in wrongly
+            if line not in removed
+        ]
+        + [
+            f"block {block['role']!r} {key} not in the gold or the note: {block[key]!r}"
+            for block in blocks
+            for key in ("starts", "ends")
+            if key in block
+            and not any(" ".join(block[key].split()) in t for t in either)
+        ]
+    )
     return SpreadScore(
         spread=spread,
         chars=char_errors(output, gold),
@@ -131,7 +151,7 @@ def evaluate(note_path: Path, gold_dir: Path) -> list[SpreadScore]:
     return scores
 
 
-def _load_labels(path: Path, spread: int) -> dict[str, list[str]]:
+def _load_labels(path: Path, spread: int) -> dict[str, Any]:
     if not path.exists():
         return {}
     data = json.loads(path.read_text())
@@ -140,6 +160,12 @@ def _load_labels(path: Path, spread: int) -> dict[str, list[str]]:
         raise ValueError(f"{path.name}: unknown keys {sorted(unknown)}")
     if data.get("spread", spread) != spread:
         raise ValueError(f"{path.name}: says spread {data['spread']}")
+    for i, block in enumerate(data.get("blocks", [])):
+        unknown = set(block) - _BLOCK_KEYS
+        if unknown:
+            raise ValueError(f"{path.name}: block {i}: unknown keys {sorted(unknown)}")
+        if not block.get("role") or not block.get("starts"):
+            raise ValueError(f"{path.name}: block {i}: needs a role and starts")
     return {k: v for k, v in data.items() if k != "spread"}
 
 

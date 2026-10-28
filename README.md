@@ -17,7 +17,9 @@ note *Python Project Structure & Decisions*.
 
 This README holds architecture and key decisions only. How the code compares
 with the target design in the vault (layers → modules, data path, prioritised
-gaps) is in [`docs/architecture.md`](docs/architecture.md). Day-to-day tracking
+gaps) is in [`docs/architecture.md`](docs/architecture.md). How the output is
+scored against hand-corrected text, and the results, are in
+[`docs/evaluation.md`](docs/evaluation.md). Day-to-day tracking
 (review findings, next steps, baseline numbers, log) lives in the gitignored
 local file `review.md`.
 
@@ -79,11 +81,14 @@ src/ocr_pipeline/
 ├── ocr.py            render + split a spread, tesseract TSV → paragraphs
 ├── noise_filter.py   running-head / page-number / junk rules
 ├── assemble.py       frontmatter + SpreadResults → one note
+├── metrics.py        CER/WER: normalisation + edit distance (rapidfuzz)
+├── evaluate.py       harness: note + removal record vs. local gold spreads
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
 docs/
-└── architecture.md        target design vs. as-built, prioritised gaps
+├── architecture.md        target design vs. as-built, prioritised gaps
+└── evaluation.md          harness method, gold rules, dated results
 tests/
 ├── conftest.py            shared fixtures (fake `run`, config factory)
 ├── fixtures/              sample tesseract TSV
@@ -124,6 +129,7 @@ check.sh                   pre-review gate: lint, types, tests, real-tool smoke 
 | 23 | 2026-10-15 | **Every removal by the noise filter is recorded** in `<note>.removed.json` (spread, line number in the unfiltered text, the line). `run` replaces the record; `filter` appends a run. | The vault design excludes noise at assembly, non-destructively, so Layer 4 can recover wrong removals. Without a record there's nothing to recover from (architecture gap 1). JSON, because Layer 4 will read it. |
 | 24 | 2026-10-22 | **Tool failures are exceptions inside a spread, data outside it.** The tool helpers raise (`ToolError`, or `CalledProcessError` from `run(cmd, check=True)`), and `process_page` catches them once and returns `SpreadResult(success=False, error=…)`. `run()` raises only when the caller opts in with `check=True`. Refines 21. | A bare flag hid which command failed and why, and checking the result after every command was noise. Catching inside `process_page` keeps 21's guarantee that one bad page never aborts the run. An opt-in `check` keeps the other callers of `run()` (`page_size`, `pdf_page_count`) from turning into uncaught tracebacks. |
 | 25 | 2026-10-26 | **Edit distance comes from `rapidfuzz`; the metric's definitions are ours** (`metrics.py`). Whitespace is collapsed before comparing; case and punctuation count; CER/WER = `Levenshtein.distance` ÷ gold length (strings for CER, word lists for WER); an empty gold is an error, not a score. Totals pool edits and lengths across spreads. | Levenshtein is a solved problem, and `rapidfuzz` is C++ and typed (2.5 ms vs. 8 s in pure Python on a 5,000-char spread). `jiwer` was rejected: its own text transforms would hide the normalisation decision. Pooling weighs each spread by its length instead of averaging rates. |
+| 26 | 2026-10-28 | **Evaluation results are recorded in a committed `docs/evaluation.md`**: the method, the gold rules, the sample, and one dated section per run, added on top and never edited. The gold text and labels stay local (`data/gold/`, gitignored). | The Month 2 plan asks for the result in the repo, and `review.md` is gitignored. Dated, unedited sections keep the history, so a later change can be compared with the baseline. The scans are copyrighted, so only the method and the numbers are committed. |
 
 ---
 
@@ -139,5 +145,10 @@ check.sh                   pre-review gate: lint, types, tests, real-tool smoke 
   (its languages plus a glossary of terms and names), or (b) a language
   per block, set in the template or detected. Leaning (a) first; (b)
   only if measurement shows (a) letting misreads through.
+- Measuring structure (decided in direction 2026-10-27, not built): score each
+  block by its **role and purpose**, not its geometry. A TOC is checked per
+  entry (label, level, page number), verse keeps its line breaks, and CER
+  stays for prose, with a per-role option to skip it. The labels files
+  already carry role notes (`blocks`). Becomes a decision when it's built.
 - When `ocr.py` grows, split it along the four-layer architecture
   (`layer1_image`, `layer2_layout`, `layer3_ocr`).

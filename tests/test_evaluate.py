@@ -120,6 +120,16 @@ def test_labels_that_match_nothing_are_warned_about() -> None:
     assert "'gone'" in s.warnings[1]
 
 
+def test_block_anchors_may_point_into_the_gold_or_the_output() -> None:
+    blocks = [
+        {"role": "figure", "starts": "JUNK", "ends": "JUNK"},
+        {"role": "poem", "starts": "Real   text", "lang": "es"},
+        {"role": "body", "starts": "typo", "ends": "Right."},
+    ]
+    s = score_spread(1, "JUNK\nRight.", "Real\ntext Right.", {"blocks": blocks}, [])
+    assert s.warnings == ("block 'body' starts not in the gold or the note: 'typo'",)
+
+
 def test_evaluate_scores_every_gold_spread(note: Path, gold: Path) -> None:
     one, two = evaluate(note, gold)
     assert (one.spread, two.spread) == (1, 2)
@@ -153,6 +163,20 @@ def test_report_has_a_row_per_spread_and_a_pooled_total(note: Path, gold: Path) 
         (
             {"spread_002.md": "x", "spread_002.labels.json": '{"spread": 7}'},
             "says spread 7",
+        ),
+        (
+            {
+                "spread_002.md": "x",
+                "spread_002.labels.json": '{"blocks": [{"role": "x", "start": "x"}]}',
+            },
+            "block 0: unknown keys",
+        ),
+        (
+            {
+                "spread_002.md": "x",
+                "spread_002.labels.json": '{"blocks": [{"role": "poem"}]}',
+            },
+            "needs a role and starts",
         ),
         ({"notes.txt": "x"}, "no spread_NNN.md gold files"),
     ],
