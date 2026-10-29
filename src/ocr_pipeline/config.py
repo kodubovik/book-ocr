@@ -26,6 +26,7 @@ class BaseConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     extra_heads: list[str] = Field(default_factory=list)
+    remove_blank_lines: bool = True
 
     @field_validator("extra_heads", mode="before")
     @classmethod

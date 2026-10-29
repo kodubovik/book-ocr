@@ -171,9 +171,9 @@ def cleanup_note(
     text: str, extra_heads: Sequence[str] = ()
 ) -> tuple[str, list[tuple[int, str]]]:
     """Filter OCR noise lines out of an assembled note. Returns
-    (clean_text, removed_list);
-    Preserves YAML frontmatter, headings, and blank-line structure
-    (3+ consecutive blanks collapse to one)."""
+    (clean_text, removed_list) with 1-based line numbers.
+    Preserves YAML frontmatter, headings and every blank line: blank lines
+    aren't noise (collapsing them is collapse_blank_runs, a separate step)."""
     head_phrases = NOISE_HEAD_PHRASES + list(extra_heads)
     lines = text.split("\n")
     out = []
@@ -194,6 +194,35 @@ def cleanup_note(
             removed.append((lineno, raw))
             continue
         out.append(raw)
-    clean = "\n".join(out)
-    clean = re.sub(r"\n{3,}", "\n\n", clean)  # collapse blank runs
-    return clean, removed
+    return "\n".join(out), removed
+
+
+def collapse_blank_runs(text: str) -> tuple[str, list[tuple[int, str]]]:
+    """Shrink each run of empty lines to one. Returns (text, removed_list)
+    with 1-based line numbers in `text`, like cleanup_note. Lines holding
+    only spaces aren't empty and stay."""
+    out: list[str] = []
+    removed: list[tuple[int, str]] = []
+    for lineno, raw in enumerate(text.split("\n"), 1):
+        if raw == "" and out and out[-1] == "":
+            removed.append((lineno, raw))
+            continue
+        out.append(raw)
+    return "\n".join(out), removed
+
+
+def filter_note(
+    text: str, extra_heads: Sequence[str] = (), *, remove_blank_lines: bool = True
+) -> tuple[str, list[tuple[int, str]]]:
+    """cleanup_note, then (unless remove_blank_lines is False)
+    collapse_blank_runs. Every removed line, noise or blank, is reported by
+    its line number in `text`."""
+    clean, removed = cleanup_note(text, extra_heads)
+    if not remove_blank_lines:
+        return clean, removed
+    clean, blanks = collapse_blank_runs(clean)
+    # cleanup_note keeps every other line in order, so line k of `clean` is
+    # the k-th line of `text` that wasn't removed
+    gone = {n for n, _ in removed}
+    kept = [n for n in range(1, text.count("\n") + 2) if n not in gone]
+    return clean, sorted(removed + [(kept[n - 1], s) for n, s in blanks])

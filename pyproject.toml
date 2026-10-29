@@ -18,6 +18,7 @@ ocr-pipeline = "ocr_pipeline.cli:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.12",
     "mypy>=1.10",
     "pytest>=8.0",
     "ruff>=0.5",

@@ -85,7 +85,9 @@ def test_full_run_writes_note_with_failed_spread_marked(
     assert record["note"] == "out.md"
     [entry] = record["runs"]
     assert entry["command"] == "run"
+    # the header ends in a blank line and the join adds another: collapsed
     assert [(r["spread"], r["text"]) for r in entry["removed"]] == [
+        (None, ""),
         (1, "BIBLIOGRAPHY 101"),
         (2, "BIBLIOGRAPHY 102"),
     ]
@@ -138,6 +140,33 @@ def test_filter_command_rewrites_file(
     monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note)])
     cli.main()
     assert note.read_text() == "Real sentence.\n"
+
+
+def test_filter_command_records_collapsed_blank_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("## Spread 7\nReal sentence.\n\n\n\nMore text.\n")
+    monkeypatch.setattr(sys, "argv", ["ocr-pipeline", "filter", str(note)])
+    cli.main()
+    assert note.read_text() == "## Spread 7\nReal sentence.\n\nMore text.\n"
+    removed = json.loads(record_path(note).read_text())["runs"][0]["removed"]
+    assert removed == [
+        {"spread": 7, "line": 4, "text": ""},
+        {"spread": 7, "line": 5, "text": ""},
+    ]
+
+
+def test_filter_command_can_keep_blank_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("Real sentence.\n\n\n\nMore text.\n")
+    monkeypatch.setattr(
+        sys, "argv", ["ocr-pipeline", "filter", str(note), "--no-remove-blank-lines"]
+    )
+    cli.main()
+    assert note.read_text() == "Real sentence.\n\n\n\nMore text.\n"
 
 
 def test_filter_command_appends_to_the_record(

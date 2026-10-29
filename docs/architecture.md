@@ -134,14 +134,7 @@ input, so they're validated at the boundary.
 ## Where the vault notes and the code disagree
 
 These belong to the vault, so they're listed here for you to fix there. The
-four items listed on 2026-10-15 were fixed in the vault on 2026-10-19.
-
-- **Pipeline Architecture → Next steps** puts Layer 2 roles first, then
-  `OcrLine`, then the harness. The Month 2 plan, and the order above, put the
-  harness first and leave Layer 2 for after Month 2. The same bullet calls
-  Layer 2 the "first gap in `docs/architecture.md`". It's gap 4.
-- **2026-10-19 Month 2 Study and Execution Plan, Theme C** says one line of
-  the harness result goes in the repo README. The README holds no status or
-  baseline numbers (`CLAUDE.md`). Decided 2026-10-28: the result goes in
-  [`evaluation.md`](evaluation.md) (README decision 26), with a pointer from
-  the README. The vault plan still says the README.
+four items listed on 2026-10-15 were fixed in the vault on 2026-10-19; the two
+listed on 2026-10-20 (*Pipeline Architecture → Next steps* order, and the
+Month 2 plan putting the harness result in the README) were fixed on
+2026-10-28. **None open.**

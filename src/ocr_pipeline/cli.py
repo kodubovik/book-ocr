@@ -32,7 +32,7 @@ from ocr_pipeline.assemble import assemble_note, removal_record, write_removal_r
 from ocr_pipeline.config import EvalConfig, FilterOnlyConfig, PipelineConfig
 from ocr_pipeline.evaluate import evaluate, format_report
 from ocr_pipeline.models import SpreadResult
-from ocr_pipeline.noise_filter import cleanup_note
+from ocr_pipeline.noise_filter import filter_note
 from ocr_pipeline.ocr import process_page
 from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count
 
@@ -93,6 +93,11 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument(
         "--extra-heads", help="comma-separated extra running-head phrases to strip"
     )
+    run_pipeline.add_argument(
+        "--remove-blank-lines",
+        action=argparse.BooleanOptionalAction,
+        help="shrink each run of empty lines to one, recorded like noise (default: on)",
+    )
 
     filter_pipeline = sub.add_parser(
         "filter", help="strip OCR noise from an existing note"
@@ -100,6 +105,11 @@ def _prepare_args() -> argparse.ArgumentParser:
     filter_pipeline.add_argument("file", help="file to filter")
     filter_pipeline.add_argument(
         "--extra-heads", help="comma-separated extra running-head phrases to strip"
+    )
+    filter_pipeline.add_argument(
+        "--remove-blank-lines",
+        action=argparse.BooleanOptionalAction,
+        help="shrink each run of empty lines to one, recorded like noise (default: on)",
     )
     filter_pipeline.add_argument(
         "--dry-run",
@@ -140,12 +150,14 @@ def _run_pipeline(config: PipelineConfig) -> None:
     failed = sum(1 for r in ocr_results.values() if not r.success)
     failed_msg = f" ({failed} failed to process)" if failed else ""
     print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
-    print(f"removed {len(removed)} noise lines, listed in {record}")
+    print(f"removed {len(removed)} lines, listed in {record}")
 
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
     text = config.file.read_text()
-    clean, removed = cleanup_note(text, config.extra_heads)
+    clean, removed = filter_note(
+        text, config.extra_heads, remove_blank_lines=config.remove_blank_lines
+    )
     if config.dry_run:
         print(f"would remove {len(removed)} lines:")
         for n, s in removed:

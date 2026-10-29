@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ocr_pipeline.config import PipelineConfig
 from ocr_pipeline.models import SpreadResult
-from ocr_pipeline.noise_filter import cleanup_note
+from ocr_pipeline.noise_filter import filter_note
 
 
 def make_header(config: PipelineConfig) -> str:
@@ -55,12 +55,15 @@ def assemble_note(
     config: PipelineConfig, ocr_results: dict[int, SpreadResult]
 ) -> tuple[str, list[RemovedLine]]:
     """Join the header (unless --no-header) and every spread in page order,
-    then noise-filter. Returns the note and the record of removed lines."""
+    then noise-filter (and collapse blank runs unless
+    --no-remove-blank-lines). Returns the note and the record of removed lines."""
     parts = [] if config.no_header else [make_header(config)]
     for p in sorted(ocr_results):
         parts.append(ocr_results[p].to_markdown())
     draft = "\n".join(parts)
-    note, removed = cleanup_note(draft, extra_heads=config.extra_heads)
+    note, removed = filter_note(
+        draft, config.extra_heads, remove_blank_lines=config.remove_blank_lines
+    )
     return note, removal_record(draft, removed)
 
 
