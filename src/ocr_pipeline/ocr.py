@@ -5,11 +5,11 @@ import contextlib
 import csv
 import io
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import SpreadResult, SpreadStatus
+from ocr_pipeline.models import OcrBox, OcrLine, OcrWord, SpreadResult, SpreadStatus
 from ocr_pipeline.tools import PDFTOPPM, TESS, ToolError, page_size, run
 
 
@@ -58,6 +58,50 @@ def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
                 stitched.append(ln)
         out.append("\n".join(stitched))
     return "\n\n".join(out) + "\n"
+
+
+def _parse_word_row(row: dict[str, str]) -> tuple[tuple[int, int], int, OcrWord]:
+    """Parse one TSV word row into its paragraph id, line number and word.
+
+    All TSV parsing happens here, so a malformed row fails with just that row
+    in the message. Tesseract's ids are returned for grouping only; they stay
+    out of the types.
+    """
+    try:
+        box = OcrBox(
+            int(row["left"]), int(row["top"]), int(row["width"]), int(row["height"])
+        )
+        word = OcrWord(row["text"].strip(), float(row["conf"]), box)
+        return (int(row["block_num"]), int(row["par_num"])), int(row["line_num"]), word
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise ToolError(f"malformed TSV row {row}: {e!r}") from e
+
+
+def _tsv_to_ocr_lines(rows: Iterable[dict[str, str]]) -> tuple[OcrLine, ...]:
+    """Turn tesseract TSV rows into lines, in reading order.
+
+    Rows without text (tesseract's page, block and line rows) are skipped.
+    Paragraphs are renumbered 1, 2, 3... per page side, and each line's words
+    are ordered left to right.
+    """
+    groups: dict[tuple[int, int], list[OcrWord]] = {}
+    prev_paragraph_id: tuple[int, int] | None = None
+    paragraph = 0
+    for row in rows:
+        if not (row.get("text") or "").strip():
+            continue
+        paragraph_id, line_num, word = _parse_word_row(row)
+        if paragraph_id != prev_paragraph_id:
+            paragraph += 1
+            prev_paragraph_id = paragraph_id
+        groups.setdefault((paragraph, line_num), []).append(word)
+    return tuple(
+        OcrLine(
+            paragraph,
+            tuple(sorted(words, key=lambda w: (w.box.left, w.text))),
+        )
+        for (paragraph, _), words in groups.items()
+    )
 
 
 def process_page(config: PipelineConfig, p: int) -> SpreadResult:

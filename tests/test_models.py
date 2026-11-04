@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from ocr_pipeline.models import SpreadResult, SpreadStatus
+from ocr_pipeline.models import OcrBox, OcrLine, OcrWord, SpreadResult, SpreadStatus
 
 
 def test_successful_spread_renders_heading_and_both_halves() -> None:
@@ -36,3 +36,24 @@ def test_spread_result_is_immutable() -> None:
     result = SpreadResult(page=1, status=SpreadStatus.SUCCESS)
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.page = 2  # type: ignore[misc]
+
+
+def _word(text: str, confidence: float) -> OcrWord:
+    return OcrWord(text, confidence, OcrBox(0, 0, 1, 1))
+
+
+def test_line_text_joins_its_words_with_one_space() -> None:
+    assert OcrLine(1, (_word("two", 90), _word("words", 80))).text == "two words"
+
+
+def test_line_score_is_the_lowest_word_confidence() -> None:
+    assert OcrLine(1, (_word("good", 90), _word("bad", 12))).score == 12
+
+
+def test_line_score_ignores_punctuation_only_tokens() -> None:
+    line = OcrLine(1, (_word("word", 90), _word(".", 0), _word("...", 3)))
+    assert line.score == 90
+
+
+def test_line_of_only_punctuation_has_no_score() -> None:
+    assert OcrLine(1, (_word("'", 58),)).score is None

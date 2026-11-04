@@ -1,3 +1,5 @@
+import csv
+import io
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -7,6 +9,7 @@ from conftest import FakeRun
 
 from ocr_pipeline import ocr
 from ocr_pipeline.config import PipelineConfig
+from ocr_pipeline.models import OcrBox, OcrWord
 from ocr_pipeline.tools import PDFTOPPM, ToolError
 
 
@@ -122,3 +125,77 @@ def test_process_page_fails_when_the_page_size_is_unreadable(
     result = ocr.process_page(config, 4)
     assert not result.success
     assert "page_004.png" in result.error
+
+
+def _tsv_rows(tsv: str) -> list[dict[str, str]]:
+    return list(
+        csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE)
+    )
+
+
+def _word_row(**overrides: str) -> dict[str, str]:
+    row = {
+        "block_num": "1",
+        "par_num": "1",
+        "line_num": "1",
+        "left": "10",
+        "top": "20",
+        "width": "30",
+        "height": "40",
+        "conf": "95.5",
+        "text": "word",
+    }
+    return row | overrides
+
+
+def test_tsv_to_ocr_lines_keeps_printed_lines_in_reading_order(
+    tesseract_tsv: str,
+) -> None:
+    lines = ocr._tsv_to_ocr_lines(_tsv_rows(tesseract_tsv))
+    assert [(line.paragraph, line.text) for line in lines] == [
+        (1, "Hello world"),
+        (1, "the bio-"),
+        (1, "logy of"),
+        (2, '"quoted text'),
+        (3, "Second block"),
+    ]
+
+
+def test_tsv_to_ocr_lines_keeps_each_words_box_and_confidence() -> None:
+    (line,) = ocr._tsv_to_ocr_lines([_word_row()])
+    assert line.words == (OcrWord("word", 95.5, OcrBox(10, 20, 30, 40)),)
+
+
+def test_tsv_to_ocr_lines_orders_words_by_number_not_by_string() -> None:
+    rows = [_word_row(left="1053", text="right"), _word_row(left="372", text="left")]
+    (line,) = ocr._tsv_to_ocr_lines(rows)
+    assert line.text == "left right"
+
+
+def test_tsv_to_ocr_lines_renumbers_paragraphs_across_blocks() -> None:
+    rows = [
+        _word_row(block_num="1"),
+        _word_row(block_num="2"),
+        _word_row(block_num="5"),
+    ]
+    assert [line.paragraph for line in ocr._tsv_to_ocr_lines(rows)] == [1, 2, 3]
+
+
+def test_tsv_to_ocr_lines_ignores_rows_without_text() -> None:
+    rows = [_word_row(text="", left="bad"), _word_row(text="   ", conf="-1")]
+    assert ocr._tsv_to_ocr_lines(rows) == ()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"left": "abc"}, {"conf": "abc"}, {"block_num": "abc"}, {"top": None}],
+    ids=["left", "conf", "block_num", "truncated row"],
+)
+def test_a_malformed_row_raises_tool_error_naming_only_that_row(
+    bad: dict[str, str],
+) -> None:
+    rows = [_word_row(text="good"), _word_row(text="broken", **bad)]
+    with pytest.raises(ToolError) as caught:
+        ocr._tsv_to_ocr_lines(rows)
+    assert "broken" in str(caught.value)
+    assert "good" not in str(caught.value)
