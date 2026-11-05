@@ -73,7 +73,8 @@ def load_removals(note_path: Path) -> dict[int, list[str]]:
     by_spread: dict[int, list[str]] = {}
     for run in json.loads(path.read_text())["runs"]:
         for line in run["removed"]:
-            if line["spread"] is not None:
+            # collapsed blank lines are recorded too, but they aren't removals
+            if line["spread"] is not None and line["text"]:
                 by_spread.setdefault(line["spread"], []).append(line["text"])
     return by_spread
 

@@ -87,6 +87,17 @@ def test_load_removals_collects_every_run_by_spread(note: Path) -> None:
     assert load_removals(note) == {1: ["'", "Real text"], 2: ["|"]}
 
 
+def test_load_removals_skips_collapsed_blank_lines(tmp_path: Path) -> None:
+    note_path = tmp_path / "out.md"
+    removed = [
+        {"spread": 1, "line": 3, "text": ""},
+        {"spread": 1, "line": 4, "text": "JUNK"},
+    ]
+    record = {"note": "out.md", "runs": [{"removed": removed}]}
+    (tmp_path / "out.removed.json").write_text(json.dumps(record))
+    assert load_removals(note_path) == {1: ["JUNK"]}
+
+
 def test_load_removals_without_a_record_is_empty(tmp_path: Path) -> None:
     assert load_removals(tmp_path / "none.md") == {}
 
