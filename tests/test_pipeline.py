@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import make_line
 
 from ocr_pipeline import cli
 from ocr_pipeline.assemble import assemble_note, record_path, removal_record
@@ -18,9 +19,12 @@ def _fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
     if p == 3:
         return SpreadResult(page=p, status=SpreadStatus.ERROR, error="stub failure")
     # each successful spread carries one running head the filter must remove
-    left = f"Left {p}.\nBIBLIOGRAPHY {100 + p}"
+    left = (make_line(f"Left {p}."), make_line(f"BIBLIOGRAPHY {100 + p}"))
     return SpreadResult(
-        page=p, status=SpreadStatus.SUCCESS, left=left, right=f"Right {p}."
+        page=p,
+        status=SpreadStatus.SUCCESS,
+        left=left,
+        right=(make_line(f"Right {p}."),),
     )
 
 
@@ -46,7 +50,7 @@ def test_assemble_note_without_header(
 ) -> None:
     results = {1: _fake_process_page(make_config(), 1)}
     note, _ = assemble_note(make_config(no_header=True), results)
-    assert note == "\n## Spread 1\n\nLeft 1.\nRight 1."
+    assert note == "\n## Spread 1\n\nLeft 1.\n\nRight 1.\n"
 
 
 def test_removal_record_attaches_the_spread_of_each_removed_line() -> None:
@@ -85,9 +89,10 @@ def test_full_run_writes_note_with_failed_spread_marked(
     assert record["note"] == "out.md"
     [entry] = record["runs"]
     assert entry["command"] == "run"
-    # the header ends in a blank line and the join adds another: collapsed
-    assert [(r["spread"], r["text"]) for r in entry["removed"]] == [
-        (None, ""),
+    # blank runs are collapsed and recorded too; the first is the header's
+    removed = [(r["spread"], r["text"]) for r in entry["removed"]]
+    assert removed[0] == (None, "")
+    assert [r for r in removed if r[1]] == [
         (1, "BIBLIOGRAPHY 101"),
         (2, "BIBLIOGRAPHY 102"),
     ]

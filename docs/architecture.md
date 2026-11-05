@@ -15,7 +15,7 @@ Other files have other jobs:
 - **Status, next steps and review findings** go in `review.md` (local).
 - **Design reasoning** (why four layers, build vs. rent) stays in the vault.
 
-Last reviewed: 2026-10-28.
+Last reviewed: 2026-11-05.
 
 ## Layers → modules
 
@@ -23,7 +23,7 @@ Last reviewed: 2026-10-28.
 | --- | --- | --- | --- |
 | 1 Physical / image | Deskew, dewarp, crop page edges, denoise. Split spreads | `ocr.process_page`: render with `pdftoppm`, split into exact halves with `pdftoppm -x/-y/-W/-H` | **Split only.** No deskew, crop or denoise. A failed crop gives a failed spread (gap 6, closed) |
 | 2 Layout | Region map with *roles* (running-head band, page-number band, body, footnotes), from a per-book template | Nothing. Running heads are found later by text rules in `noise_filter` | **Missing** |
-| 3 Text + typography | Engine behind an interface: region image → styled lines (`OcrLine`) | `ocr.ocr_tsv`: tesseract TSV → paragraphs as a single `str` | **Works, but loses data** (see gap 2) |
+| 3 Text + typography | Engine behind an interface: region image → styled lines (`OcrLine`) | `ocr.ocr_tsv`: tesseract TSV → `OcrLine`s (words with box and confidence, a computed line score). No engine interface yet, and no style | **Works** (gap 2 closed) |
 | — Assembly | Filter at assembly by role, non-destructively | `assemble.assemble_note` + `noise_filter.cleanup_note`: text-only rules on the joined note | **Works; removals recorded** in `<note>.removed.json` (no roles yet, see gap 4) |
 | — LLM evaluator | Deterministic code picks the input (removed lines; later low-confidence lines and non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | Nothing | **Missing** (see gap 7). A batch version of Layer 4's Node 2, without LangGraph or HITL |
 | 4 Audit | LangGraph state machine: anomaly scan → LLM evaluation → HITL triage → frontmatter | Nothing | **Not started** (by design, after Layers 1–3 and the evaluator) |
@@ -37,8 +37,8 @@ which is what the Thin-Layer note asks for, but it holds plain strings.
 **Today:**
 
 ```text
-PDF page ─ pdftoppm ─► PNG halves ─ tesseract TSV ─► str (per half)
-   ─► SpreadResult(page, success, left, right)
+PDF page ─ pdftoppm ─► PNG halves ─ tesseract TSV ─► OcrLine[] (per half)
+   ─► SpreadResult(page, status, left, right)
    ─► Markdown per spread ─► joined note ─ cleanup_note ─► final note
                                              └─► removed lines → <note>.removed.json
 ```
@@ -83,25 +83,22 @@ priority order.
    project's central claim needs (*What This Tool Is For* marks it
    **[unknown]**: that it beats the general tools on these books), and
    *Thin-Layer* says engine swapping is only meaningful with a harness.
-2. **Geometry is lost in Layer 3.** `ocr_tsv` reads `block_num`, `par_num`,
-   `line_num` and `left` only to sort words, then returns a string. Bounding
-   boxes, confidence and tesseract's line structure are gone after that, so
-   no later stage can reason about *where* a line was or how sure the engine
-   was. This is also what blocks the boundary note's per-line trust score.
-   *Step:* add an `OcrLine` model (text, bbox, confidence, later style and
-   role) and make `ocr_tsv` the tesseract adapter that produces it.
-   `SpreadResult` then holds lines. Markdown rendering stays in
-   `to_markdown()` / `assemble`.
+2. ~~**Geometry is lost in Layer 3.**~~ **Closed 2026-11-05** (README
+   decisions 29, 30). `ocr_tsv` is the tesseract adapter: it returns `OcrLine`s
+   whose words keep their box and confidence, and `SpreadResult` holds them.
+   Paragraph breaks and hyphen stitching moved to `to_markdown()`; the full
+   Maturana note came out unchanged. Not yet: style and role on a line, and
+   nothing reads the boxes or the line score so far.
 7. **No LLM boundary in code.** The boundary note's design (code selects the
    input, code checks the output) has no implementation, and no artifact
    calls a model yet. *Step:* an `LlmCandidate` response model with a
    validator that rejects anything not requested, and an async evaluator
    (bounded concurrency, timeouts, retries) that writes a report and never
    the note. Its first input is the removed lines, which exist today. The
-   low-confidence lines come once gap 2 closes. The harness scores its
-   answers.
+   low-confidence lines can follow, now that lines carry a score. The harness
+   scores its answers.
 4. **Noise filtering is text-only.** The rules in `noise_filter` guess at
-   roles from the text alone. Once gap 2 is closed, rules can tag a role
+   roles from the text alone. With gap 2 closed, rules can tag a role
    instead of deleting, and use position (head and number bands). That's the
    first real piece of Layer 2. The per-book phrases (`NOISE_HEAD_PHRASES`,
    `NOISE_RUNNING_HEADS`) move into the per-book template YAML (open question

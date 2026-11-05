@@ -1,5 +1,5 @@
 """Per-spread OCR: render a PDF page, split it into left/right book pages,
-run tesseract on each half and rebuild paragraph-aware text."""
+run tesseract on each half and turn its TSV into lines."""
 
 import contextlib
 import csv
@@ -13,51 +13,17 @@ from ocr_pipeline.models import OcrBox, OcrLine, OcrWord, SpreadResult, SpreadSt
 from ocr_pipeline.tools import PDFTOPPM, TESS, ToolError, page_size, run
 
 
-def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> str:
-    """OCR one half-page image; rebuild paragraphs from tesseract TSV.
+def ocr_tsv(img_path: Path | str, lang: str, psm: int | str) -> tuple[OcrLine, ...]:
+    """OCR one half-page image into lines: the tesseract adapter.
 
     quoting=csv.QUOTE_NONE is critical: OCR text containing straight double
     quotes would otherwise make csv swallow the rest of the TSV as one quoted
     field, leaking raw tab-separated rows into the note.
     """
     r = run([TESS, img_path, "stdout", "-l", lang, "--psm", str(psm), "tsv"], True)
-    rows = list(
+    return _tsv_to_ocr_lines(
         csv.DictReader(io.StringIO(r.stdout), delimiter="\t", quoting=csv.QUOTE_NONE)
     )
-    paras: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
-    order = []
-    for row in rows:
-        text = (row.get("text") or "").strip()
-        if not text:
-            continue
-        try:
-            key = (int(row["block_num"]), int(row["par_num"]))
-        except (ValueError, KeyError):
-            continue
-        if key not in paras:
-            paras[key] = []
-            order.append(key)
-        paras[key].append((int(row["line_num"]), int(row["left"]), text))
-    out = []
-    for key in order:
-        per_line = sorted(paras[key], key=lambda t: (t[0], t[1]))
-        by_line: dict[int, list[tuple[int, str]]] = {}
-        for line_num, x, word in per_line:
-            by_line.setdefault(line_num, []).append((x, word))
-        joined = []
-        for line_num in sorted(by_line):
-            words = [w for _, w in sorted(by_line[line_num])]
-            joined.append(" ".join(words))
-        # stitch hyphenated line breaks: "bio-\nlogy" -> "biology"
-        stitched: list[str] = []
-        for ln in joined:
-            if stitched and stitched[-1].endswith("-"):
-                prev = stitched[-1][:-1]
-                stitched[-1] = prev + ln.lstrip()
-            else:
-                stitched.append(ln)
-        out.append("\n".join(stitched))
-    return "\n\n".join(out) + "\n"
 
 
 def _parse_word_row(row: dict[str, str]) -> tuple[tuple[int, int], int, OcrWord]:
@@ -162,13 +128,13 @@ def process_page(config: PipelineConfig, p: int) -> SpreadResult:
             right,
         )
 
-        text_l = ocr_tsv(left, config.lang, config.psm)
-        text_r = ocr_tsv(right, config.lang, config.psm)
+        lines_l = ocr_tsv(left, config.lang, config.psm)
+        lines_r = ocr_tsv(right, config.lang, config.psm)
         for path in (full, left, right):
             with contextlib.suppress(OSError):
                 path.unlink()
         return SpreadResult(
-            page=p, left=text_l, right=text_r, status=SpreadStatus.SUCCESS
+            page=p, left=lines_l, right=lines_r, status=SpreadStatus.SUCCESS
         )
     except subprocess.CalledProcessError as e:
         return SpreadResult(

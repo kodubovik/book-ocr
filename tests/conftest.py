@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from ocr_pipeline.config import PipelineConfig
+from ocr_pipeline.models import OcrBox, OcrLine, OcrWord
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -62,3 +63,9 @@ def make_config(tmp_path: Path, pdf_file: Path) -> Callable[..., PipelineConfig]
         return PipelineConfig.model_validate(data)
 
     return make
+
+
+def make_line(text: str, paragraph: int = 1) -> OcrLine:
+    """An OcrLine with one word per space-separated token."""
+    box = OcrBox(0, 0, 1, 1)
+    return OcrLine(paragraph, tuple(OcrWord(t, 90.0, box) for t in text.split()))

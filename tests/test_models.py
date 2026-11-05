@@ -1,15 +1,19 @@
 import dataclasses
 
 import pytest
+from conftest import make_line
 
 from ocr_pipeline.models import OcrBox, OcrLine, OcrWord, SpreadResult, SpreadStatus
 
 
 def test_successful_spread_renders_heading_and_both_halves() -> None:
     result = SpreadResult(
-        page=3, status=SpreadStatus.SUCCESS, left="Left text.", right="Right."
+        page=3,
+        status=SpreadStatus.SUCCESS,
+        left=(make_line("Left text."),),
+        right=(make_line("Right."),),
     )
-    assert result.to_markdown() == "\n## Spread 3\n\nLeft text.\nRight."
+    assert result.to_markdown() == "\n## Spread 3\n\nLeft text.\n\nRight.\n"
 
 
 def test_failed_spread_renders_heading_and_placeholder_marker() -> None:
@@ -57,3 +61,29 @@ def test_line_score_ignores_punctuation_only_tokens() -> None:
 
 def test_line_of_only_punctuation_has_no_score() -> None:
     assert OcrLine(1, (_word("'", 58),)).score is None
+
+
+def _rendered(*lines: OcrLine) -> str:
+    result = SpreadResult(page=1, status=SpreadStatus.SUCCESS, left=lines)
+    return result.to_markdown().removeprefix("\n## Spread 1\n\n")
+
+
+def test_rendering_separates_paragraphs_with_a_blank_line() -> None:
+    lines = (make_line("one"), make_line("two"), make_line("three", paragraph=2))
+    assert _rendered(*lines) == "one\ntwo\n\nthree\n\n\n"
+
+
+def test_rendering_stitches_a_hyphen_within_a_paragraph() -> None:
+    assert (
+        _rendered(make_line("the bio-"), make_line("logy of")) == "the biology of\n\n\n"
+    )
+
+
+def test_rendering_never_stitches_across_paragraphs() -> None:
+    lines = (make_line("the bio-"), make_line("logy", paragraph=2))
+    assert _rendered(*lines) == "the bio-\n\nlogy\n\n\n"
+
+
+def test_rendering_a_side_with_no_lines_gives_one_newline() -> None:
+    result = SpreadResult(page=1, status=SpreadStatus.SUCCESS)
+    assert result.to_markdown() == "\n## Spread 1\n\n\n\n\n"

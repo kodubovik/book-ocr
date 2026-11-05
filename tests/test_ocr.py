@@ -9,24 +9,36 @@ from conftest import FakeRun
 
 from ocr_pipeline import ocr
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import OcrBox, OcrWord
+from ocr_pipeline.models import OcrBox, OcrWord, SpreadResult, SpreadStatus
 from ocr_pipeline.tools import PDFTOPPM, ToolError
 
 
-def test_ocr_tsv_rebuilds_paragraphs(
+def test_ocr_tsv_returns_lines_from_tesseract_output(
     monkeypatch: pytest.MonkeyPatch,
     fake_run: Callable[..., FakeRun],
     tesseract_tsv: str,
 ) -> None:
     monkeypatch.setattr(ocr, "run", fake_run(tesseract_tsv))
-    text = ocr.ocr_tsv("half.png", "eng", 6)
-    assert text == (
-        # words sorted by x, hyphenated line break stitched
-        "Hello world\nthe biology of\n\n"
-        # the straight double quote survives (csv.QUOTE_NONE)
-        '"quoted text\n\n'
-        # new block -> new paragraph; whitespace-only word dropped
-        "Second block\n"
+    lines = ocr.ocr_tsv("half.png", "eng", 6)
+    assert [line.text for line in lines] == [
+        "Hello world",  # words sorted by x
+        "the bio-",  # hyphens stay until rendering
+        "logy of",
+        '"quoted text',  # the straight double quote survives (csv.QUOTE_NONE)
+        "Second block",  # whitespace-only word dropped
+    ]
+
+
+def test_a_spread_renders_the_same_text_as_before_the_line_model(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_run: Callable[..., FakeRun],
+    tesseract_tsv: str,
+) -> None:
+    monkeypatch.setattr(ocr, "run", fake_run(tesseract_tsv))
+    lines = ocr.ocr_tsv("half.png", "eng", 6)
+    result = SpreadResult(page=1, status=SpreadStatus.SUCCESS, left=lines)
+    assert result.to_markdown().startswith(
+        '\n## Spread 1\n\nHello world\nthe biology of\n\n"quoted text\n\nSecond block\n'
     )
 
 
@@ -85,7 +97,7 @@ def test_process_page_ocrs_both_halves_and_cleans_up(
     _use(monkeypatch, FakeTools(tesseract_tsv))
     result = ocr.process_page(config, 4)
     assert result.success
-    assert result.left == result.right != ""
+    assert result.left == result.right != ()
     assert result.error == ""
     assert _pngs(config) == []
 
@@ -108,7 +120,7 @@ def test_process_page_fails_when_tesseract_fails_on_one_half(
     _use(monkeypatch, FakeTools(tesseract_tsv, fail_ocr="_R.png"))
     result = ocr.process_page(config, 4)
     assert not result.success
-    assert result.left == result.right == ""
+    assert result.left == result.right == ()
     assert "tesseract died" in result.error
     assert "page_004_R.png" in result.error
     assert _pngs(config) == ["page_004.png", "page_004_L.png", "page_004_R.png"]
