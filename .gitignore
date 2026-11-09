@@ -22,6 +22,9 @@ data/gold/
 work/
 out/
 
+# Smoke testing scripts
+scripts/check_llm_gate.py
+
 # Local working notes
 review.md
 
