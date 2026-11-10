@@ -79,6 +79,27 @@ def test_text_that_is_not_json_is_unparseable(raw: str) -> None:
     assert _rejected(raw).kind is RejectionKind.UNPARSEABLE
 
 
+# A fenced answer is rejected: JSON mode is always on (LLM-14) ---------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "```json\n" + _answer(NOISE_10, NOISE_11) + "\n```",
+        "```\n" + _answer(NOISE_10, NOISE_11) + "\n```",
+        "Here you go:\n" + _answer(NOISE_10, NOISE_11),
+    ],
+    ids=["json fence", "bare fence", "preamble"],
+)
+def test_json_wrapped_in_anything_is_unparseable(raw: str) -> None:
+    assert _rejected(raw).kind is RejectionKind.UNPARSEABLE
+
+
+def test_whitespace_around_the_json_is_fine() -> None:
+    raw = "\n  " + _answer(NOISE_10, NOISE_11) + "\n"
+    assert isinstance(validate_response(raw, REQUESTED), Accepted)
+
+
 # An unknown verdict or a wrong field is a schema error ----------------------
 
 
