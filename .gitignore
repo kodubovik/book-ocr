@@ -30,3 +30,6 @@ review.md
 
 # OS
 .DS_Store
+
+# Real-answer fetcher (local, like the check script)
+scripts/fetch_llm_answers.py
