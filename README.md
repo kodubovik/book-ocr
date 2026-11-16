@@ -98,8 +98,7 @@ src/ocr_pipeline/
 │   ├── request.py    removed lines, decoys, batches, the prompt
 │   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting
 │   ├── evaluator.py  async core: concurrency, timeouts, retries
-│   ├── report.py     JSON report; verdict, decoy and gold scores
-│   └── adapter.py    early placeholder, unused
+│   └── report.py     JSON report; verdict, decoy and gold scores
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
