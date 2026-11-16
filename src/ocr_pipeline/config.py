@@ -117,3 +117,29 @@ class EvalConfig(BaseModel):
         if not v.is_dir():
             raise ValueError(f"gold directory ({v}) does not exist")
         return v
+
+
+class LlmEvalConfig(BaseModel):
+    """`ocr-pipeline llm-eval`: judge a note's removed lines with a model.
+    Unset concurrency and timeout come from the provider's defaults."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    note: ResolvedPath
+    provider: Literal["gemini", "deepseek", "local"]
+    model: str | None = None
+    concurrency: int | None = Field(default=None, ge=1)
+    timeout_s: float | None = Field(default=None, gt=0)
+    batch_size: int = Field(default=20, ge=1)
+    decoys_per_batch: int = Field(default=3, ge=0)
+    seed: int = 0
+    limit: int | None = Field(default=None, ge=1)
+    gold_dir: ResolvedPath = Path("data/gold")
+    out_dir: ResolvedPath = Path("data/work/llm_runs")
+
+    @field_validator("note", mode="after")
+    @classmethod
+    def validate_note(cls, v: Path) -> Path:
+        if not v.is_file():
+            raise ValueError(f"note ({v}) does not exist")
+        return v

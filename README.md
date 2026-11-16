@@ -56,6 +56,9 @@ uv run ocr-pipeline run book.pdf body.md data/work/ --no-header           # spre
 uv run ocr-pipeline filter note.md --dry-run   # preview filter
 uv run ocr-pipeline filter note.md             # clean in place
 uv run ocr-pipeline filter note.md --no-remove-blank-lines   # keep blank runs
+
+uv run ocr-pipeline eval note.md data/gold/                   # score against gold
+uv run ocr-pipeline llm-eval note.md --provider deepseek      # a model judges the removals
 ```
 
 The output file gets the `--format` extension (`.md`) appended unless its
@@ -64,6 +67,11 @@ name already ends in it: `My Book` → `My Book.md`, `note.txt` → `note.txt.md
 Each `run` also writes `<note>.removed.json` next to the note: every line the
 noise filter removed, with its spread and line number. `filter` adds a new run
 to that file instead of replacing it.
+
+`llm-eval` sends those removed lines to a model in batches, with real body
+lines mixed in as decoys, and writes a JSON report to `data/work/llm_runs/`.
+It never changes the note. Providers: `gemini`, `deepseek` (keys from
+`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`) and `local` (Ollama at `LOCAL_LLM_URL`).
 
 `uv run python -m ocr_pipeline ...` works too.
 
@@ -75,8 +83,8 @@ Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
 src/ocr_pipeline/
 ├── __init__.py       package marker
 ├── __main__.py       `python -m ocr_pipeline`
-├── cli.py            argparse subcommands (run / filter) + orchestration
-├── config.py         PipelineConfig, FilterOnlyConfig (Pydantic)
+├── cli.py            argparse subcommands (run / filter / eval / llm-eval) + orchestration
+├── config.py         PipelineConfig, FilterOnlyConfig, EvalConfig, LlmEvalConfig (Pydantic)
 ├── models.py         SpreadResult: one spread's OCR outcome (Layer 1)
 ├── tools.py          tesseract/poppler discovery, subprocess helpers
 ├── ocr.py            render + split a spread, tesseract TSV → paragraphs
@@ -84,6 +92,14 @@ src/ocr_pipeline/
 ├── assemble.py       frontmatter + SpreadResults → one note
 ├── metrics.py        CER/WER: normalisation + edit distance (rapidfuzz)
 ├── evaluate.py       harness: note + removal record vs. local gold spreads
+├── llm/              LLM evaluator (M2-7 gate, M2-8 evaluator): a report, never the note
+│   ├── models.py     answer models (LlmAnswer, verdicts), Accepted / Rejected
+│   ├── validator.py  the gate: validate_response(raw, requested)
+│   ├── request.py    removed lines, decoys, batches, the prompt
+│   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting
+│   ├── evaluator.py  async core: concurrency, timeouts, retries
+│   ├── report.py     JSON report; verdict, decoy and gold scores
+│   └── adapter.py    early placeholder, unused
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
