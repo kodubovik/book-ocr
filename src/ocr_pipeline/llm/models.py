@@ -56,6 +56,7 @@ class RejectionKind(StrEnum):
     SCHEMA = "schema"  # JSON, but not a valid answer
     WRONG_LINES = "wrong_lines"  # valid, but not the lines that were requested
     NO_REPLY = "no_reply"  # no reply arrived (network failure after retries)
+    HTTP_ERROR = "http_error"  # the server refused the request (4xx, not 429)
 
 
 @dataclass(frozen=True)
