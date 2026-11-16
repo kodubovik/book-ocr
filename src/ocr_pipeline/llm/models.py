@@ -55,6 +55,7 @@ class RejectionKind(StrEnum):
     UNPARSEABLE = "unparseable"  # not JSON
     SCHEMA = "schema"  # JSON, but not a valid answer
     WRONG_LINES = "wrong_lines"  # valid, but not the lines that were requested
+    NO_REPLY = "no_reply"  # no reply arrived (network failure after retries)
 
 
 @dataclass(frozen=True)
