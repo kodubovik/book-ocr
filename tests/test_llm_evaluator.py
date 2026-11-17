@@ -1,22 +1,16 @@
 """Example tests for the M2-8 core (README decision 34, step 10 brief).
 
-They run against a fake `call`, so no network is involved. Until
-`evaluate_batch` and `evaluate_all` are written they raise
-NotImplementedError and show as xfail; any other failure is a real one.
+They run against a fake `call`, so no network is involved.
 """
 
 import asyncio
 import json
 from collections.abc import Sequence
 
-import pytest
-
 from ocr_pipeline.llm.client import HttpError, TransientError
 from ocr_pipeline.llm.evaluator import evaluate_all, evaluate_batch
 from ocr_pipeline.llm.models import Accepted, GateResult, Rejected, RejectionKind
 from ocr_pipeline.llm.request import Batch, LineToJudge
-
-pytestmark = pytest.mark.xfail(raises=NotImplementedError, strict=False)
 
 BATCH = [LineToJudge(5, 10, "137"), LineToJudge(5, 11, "INTRODUCTION xiv")]
 
