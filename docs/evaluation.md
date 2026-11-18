@@ -16,6 +16,17 @@ It reads the note, its removal record (`out/package.removed.json`) and every
 pooled total. A broken gold or labels file is an error, not a score; labels
 that match nothing in the note are printed as warnings.
 
+The LLM evaluator has its own command:
+
+```bash
+uv run ocr-pipeline llm-eval out/package.md --provider deepseek
+```
+
+It sends the removed lines to a model in batches, with real body lines mixed
+in as decoys, puts every reply through the gate, and scores the verdicts
+against the decoys and the gold labels. The report goes to
+`data/work/llm_runs/` (local only).
+
 ## Method
 
 **Gold text** (`data/gold/spread_NNN.md`, local only because the book is
@@ -72,6 +83,36 @@ Three spreads of *Autopoiesis and Cognition* (Maturana & Varela, 1980),
 The note is the 2026-10-15 run of the whole book (tesseract `eng`, 300 DPI,
 `--psm 6`, spreads split into halves, noise-filtered). Each new row is added
 on top and is never edited, so the table shows the history.
+
+### 2026-11-18: LLM evaluator
+
+Does a model agree with the noise filter's removals? `deepseek-chat`, JSON
+mode, temperature 0; the 245 removed lines in 13 batches of 20, with 3 decoys
+each (seed 0), 5 requests at once, 120 s per attempt.
+
+| Measure | Result |
+| ------- | ------ |
+| Batches accepted by the gate | 13 of 13 (none rejected, no retries needed) |
+| Removed lines judged `noise` | 243 of 245 |
+| Removed lines judged `review` | 2: `A. N. AUTHOR ‘` (spread 15) and `Biology` (spread 17) |
+| Removed lines judged `restore` | 0 |
+| Decoys restored | 39 of 39 |
+| Agreement with the gold labels | 16 of 16 |
+
+What it says:
+
+- **The model confirms every removal.** The two `review` lines are a byline
+  and a running head, so the filter was right there too. This matches the
+  harness: removal precision 100%.
+- **It catches real text when it is there:** every decoy came back
+  `restore`, with a reason.
+- **It doesn't address the filter's weak side.** Recall is 47.1%: the misses
+  are lines the filter *kept*, and this evaluator only sees removed lines.
+  The next input is the kept lines with a low OCR score.
+
+**Limits:** one book, one model, one run. The decoys are easy (long, clearly
+prose lines), so 39 of 39 shows the setup works, not how the model does on
+hard cases. Only 16 of the removed lines have gold labels, all of them noise.
 
 ### 2026-10-28: baseline
 

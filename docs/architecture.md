@@ -15,7 +15,7 @@ Other files have other jobs:
 - **Status, next steps and review findings** go in `review.md` (local).
 - **Design reasoning** (why four layers, build vs. rent) stays in the vault.
 
-Last reviewed: 2026-11-11.
+Last reviewed: 2026-11-18.
 
 ## Layers → modules
 
@@ -25,7 +25,7 @@ Last reviewed: 2026-11-11.
 | 2 Layout | Region map with *roles* (running-head band, page-number band, body, footnotes), from a per-book template | Nothing. Running heads are found later by text rules in `noise_filter` | **Missing** |
 | 3 Text + typography | Engine behind an interface: region image → styled lines (`OcrLine`) | `ocr.ocr_tsv`: tesseract TSV → `OcrLine`s (words with box and confidence, a computed line score). No engine interface yet, and no style | **Works** (gap 2 closed) |
 | — Assembly | Filter at assembly by role, non-destructively | `assemble.assemble_note` + `noise_filter.cleanup_note`: text-only rules on the joined note | **Works; removals recorded** in `<note>.removed.json` (no roles yet, see gap 4) |
-| — LLM evaluator | Deterministic code picks the input (removed lines; later low-confidence lines and non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | `llm/models.py` + `llm/validator.py`: the response model (`LlmAnswer`, one verdict per line: `noise`, `restore` or `review`) and the gate `validate_response(raw, requested)`, which returns `Accepted` or a typed `Rejected` and never raises. No model call yet | **Gate works; evaluator missing** (gap 7, half closed). A batch version of Layer 4's Node 2, without LangGraph or HITL |
+| — LLM evaluator | Deterministic code picks the input (removed lines; later low-confidence lines and non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | `llm/models.py` + `llm/validator.py`: the response model (`LlmAnswer`, one verdict per line: `noise`, `restore` or `review`) and the gate `validate_response(raw, requested)`, which returns `Accepted` or a typed `Rejected` and never raises. `llm/request.py` (batches, decoys, prompt), `llm/client.py` (`httpx`, `TransientError`/`HttpError`), `llm/evaluator.py` (semaphore, per-attempt timeout, retries with back-off; failures are `Rejected` values), `llm/report.py`, `ocr-pipeline llm-eval` | **Works** (gap 7 closed). Input: removed lines only. A batch version of Layer 4's Node 2, without LangGraph or HITL |
 | 4 Audit | LangGraph state machine: anomaly scan → LLM evaluation → HITL triage → frontmatter | Nothing | **Not started** (by design, after Layers 1–3 and the evaluator) |
 | — Evaluation harness | Score output on real pages; compare engines | `evaluate.py` + `metrics.py` (`ocr-pipeline eval`): CER/WER, removal precision/recall and missed noise against 3 local gold spreads; unit tests and a 2-page real-tool smoke run in `check.sh` | **Works** (gap 3, closed). Results: [`evaluation.md`](evaluation.md). No engine comparison yet |
 
@@ -45,12 +45,12 @@ PDF page ─ pdftoppm ─► PNG halves ─ tesseract TSV ─► OcrLine[] (per 
                                              └─► removed lines → <note>.removed.json
 ```
 
-**Next** (the harness is built, the evaluator isn't; both sit beside the note path and only read it):
+**Beside the note path** (both built; both only read the note):
 
 ```text
 final note ──────────────┐
 <note>.removed.json ─────┼─► harness (vs. local gold spreads) ─► CER/WER, removal P/R, missed noise
-                         └─► LLM evaluator ─► validated LlmCandidate[] ─► report (scored by the harness)
+                         └─► batches + decoys ─► LLM ─► gate ─► Accepted / Rejected[] ─► report (decoys, gold)
 ```
 
 **Target** (vault: *Critical design constraint*, *Layer 4 Architecture*):
@@ -91,20 +91,16 @@ priority order.
    Paragraph breaks and hyphen stitching moved to `to_markdown()`; the full
    Maturana note came out unchanged. Not yet: style and role on a line, and
    nothing reads the boxes or the line score so far.
-7. **LLM boundary: output side done, the call is missing.** *Half closed
-   2026-11-11* (README decision 33). The output check exists:
-   `validate_response` parses the reply into `LlmAnswer` and rejects the whole
-   batch on malformed JSON, a wrong shape, or a line that wasn't requested,
-   is missing or is answered twice. It returns the rejection as a value, with a
-   kind, a message and the raw reply. Example tests pin each rule, and
-   Hypothesis properties state that it never raises, accepts exactly the
-   requested lines, and gives each kind of broken answer its own rejection.
-   Real replies from three models (two cloud, one local) went through it.
-   *Still missing:* the async evaluator (bounded concurrency, timeouts,
-   retries) that builds the request from the removed lines, calls the model,
-   and writes a report, never the note. The harness and decoys score its
-   answers. The low-confidence lines can be a second input, now that lines
-   carry a score.
+7. ~~**No LLM boundary.**~~ **Closed 2026-11-18** (README decisions 31–35).
+   `ocr-pipeline llm-eval` sends the removed lines to a model in batches
+   with decoys, at most N requests at once, with a timeout per attempt and
+   retries with back-off on network failures. Every reply goes through the
+   gate (`validate_response`), and a failure is a `Rejected` value, never an
+   exception. It writes a report, never the note. First full run (DeepSeek):
+   13 of 13 batches accepted, 243 of 245 removals confirmed as noise and 2
+   sent to review, decoys 39 of 39 restored (see
+   [`evaluation.md`](evaluation.md)). Not yet: the kept lines with a low
+   score as a second input, which is where the filter's misses are.
 4. **Noise filtering is text-only.** The rules in `noise_filter` guess at
    roles from the text alone. With gap 2 closed, rules can tag a role
    instead of deleting, and use position (head and number bands). That's the
