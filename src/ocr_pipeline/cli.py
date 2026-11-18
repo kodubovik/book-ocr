@@ -17,20 +17,39 @@ Other modes:
   ocr-pipeline filter note.md --dry-run   # preview
   ocr-pipeline filter note.md             # clean in place
   ocr-pipeline eval note.md data/gold/    # score against hand-corrected gold
+  ocr-pipeline llm-eval note.md --provider deepseek --limit 2
+                                          # a model judges the removed lines
 """
 
 import argparse
+import asyncio
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, TypeVar
 
+import httpx
 import pydantic
 
 from ocr_pipeline.assemble import assemble_note, removal_record, write_removal_record
-from ocr_pipeline.config import EvalConfig, FilterOnlyConfig, PipelineConfig
+from ocr_pipeline.config import (
+    EvalConfig,
+    FilterOnlyConfig,
+    LlmEvalConfig,
+    PipelineConfig,
+)
 from ocr_pipeline.evaluate import evaluate, format_report
+from ocr_pipeline.llm.client import api_key, make_call, providers
+from ocr_pipeline.llm.evaluator import evaluate_all
+from ocr_pipeline.llm.models import GateResult
+from ocr_pipeline.llm.report import (
+    build_report,
+    format_summary,
+    load_gold_labels,
+    write_report,
+)
+from ocr_pipeline.llm.request import build_batches, load_removed_lines
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import filter_note
 from ocr_pipeline.ocr import process_page
@@ -49,6 +68,8 @@ def main() -> None:
         _filter_pipeline(_validate(ap, FilterOnlyConfig, data))
     elif args.command == "eval":
         _eval_pipeline(_validate(ap, EvalConfig, data))
+    elif args.command == "llm-eval":
+        _llm_eval_pipeline(_validate(ap, LlmEvalConfig, data))
 
 
 def _prepare_args() -> argparse.ArgumentParser:
@@ -124,6 +145,29 @@ def _prepare_args() -> argparse.ArgumentParser:
     eval_pipeline.add_argument(
         "gold_dir", help="directory with spread_NNN.md (+ .labels.json) files"
     )
+
+    llm_eval = sub.add_parser(
+        "llm-eval", help="have a model judge the note's removed lines (a report only)"
+    )
+    llm_eval.add_argument("note", help="note written by `run` (with .removed.json)")
+    llm_eval.add_argument(
+        "--provider", required=True, choices=["gemini", "deepseek", "local"]
+    )
+    llm_eval.add_argument("--model", help="override the provider's default model")
+    llm_eval.add_argument(
+        "--concurrency", type=int, help="requests at once (default: 5 cloud, 2 local)"
+    )
+    llm_eval.add_argument(
+        "--timeout", dest="timeout_s", type=float, help="seconds per attempt"
+    )
+    llm_eval.add_argument("--batch-size", type=int, help="removed lines per batch")
+    llm_eval.add_argument("--decoys-per-batch", type=int, help="default: 3")
+    llm_eval.add_argument("--seed", type=int, help="batching and decoy seed")
+    llm_eval.add_argument("--limit", type=int, help="only the first N batches")
+    llm_eval.add_argument("--gold-dir", help="gold labels (default: data/gold)")
+    llm_eval.add_argument(
+        "--out-dir", help="where the report goes (default: data/work/llm_runs)"
+    )
     return ap
 
 
@@ -178,6 +222,55 @@ def _eval_pipeline(config: EvalConfig) -> None:
     except ValueError as e:
         sys.exit(f"gold error: {e}")
     print(format_report(scores))
+
+
+def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
+    provider = providers()[config.provider]
+    model = config.model or provider.model
+    try:
+        key = api_key(provider)
+    except KeyError as e:
+        sys.exit(f"{e.args[0]}. See 'LLM API keys' in review.md.")
+    batches = build_batches(
+        load_removed_lines(config.note),
+        config.note.read_text(),
+        batch_size=config.batch_size,
+        decoys_per_batch=config.decoys_per_batch,
+        seed=config.seed,
+    )[: config.limit]
+    concurrency = config.concurrency or provider.concurrency
+    timeout_s = config.timeout_s or provider.timeout_s
+    print(
+        f"{config.provider} {model}: {len(batches)} batches,"
+        f" {concurrency} at once, {timeout_s:g}s per attempt"
+    )
+
+    async def run() -> list[GateResult]:
+        # no httpx timeout: the evaluator's asyncio.timeout is the one that counts
+        async with httpx.AsyncClient(timeout=None) as client:
+            call = make_call(client, provider.url, model, key)
+            return await evaluate_all(batches, call, concurrency, timeout_s=timeout_s)
+
+    try:
+        results = asyncio.run(run())
+    except NotImplementedError:
+        sys.exit("evaluate_all isn't written yet (step 10 in review.md)")
+    settings = {
+        "provider": config.provider,
+        "model": model,
+        "note": str(config.note),
+        "concurrency": concurrency,
+        "timeout_s": timeout_s,
+        "batch_size": config.batch_size,
+        "decoys_per_batch": config.decoys_per_batch,
+        "seed": config.seed,
+        "limit": config.limit,
+    }
+    gold = load_gold_labels(config.gold_dir)
+    report = build_report(batches, results, gold, settings)
+    path = write_report(report, config.out_dir, f"{config.provider}-{model}")
+    print(format_summary(report["summary"]))
+    print(f"report: {path}")
 
 
 def _validate(

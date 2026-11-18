@@ -9,6 +9,7 @@ description = "Deterministic OCR pipeline: scanned PDFs to clean Markdown notes.
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "httpx>=0.28.1",
     "pydantic>=2.7",
     "rapidfuzz>=3.14",
 ]

@@ -56,6 +56,9 @@ uv run ocr-pipeline run book.pdf body.md data/work/ --no-header           # spre
 uv run ocr-pipeline filter note.md --dry-run   # preview filter
 uv run ocr-pipeline filter note.md             # clean in place
 uv run ocr-pipeline filter note.md --no-remove-blank-lines   # keep blank runs
+
+uv run ocr-pipeline eval note.md data/gold/                   # score against gold
+uv run ocr-pipeline llm-eval note.md --provider deepseek      # a model judges the removals
 ```
 
 The output file gets the `--format` extension (`.md`) appended unless its
@@ -64,6 +67,11 @@ name already ends in it: `My Book` → `My Book.md`, `note.txt` → `note.txt.md
 Each `run` also writes `<note>.removed.json` next to the note: every line the
 noise filter removed, with its spread and line number. `filter` adds a new run
 to that file instead of replacing it.
+
+`llm-eval` sends those removed lines to a model in batches, with real body
+lines mixed in as decoys, and writes a JSON report to `data/work/llm_runs/`.
+It never changes the note. Providers: `gemini`, `deepseek` (keys from
+`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`) and `local` (Ollama at `LOCAL_LLM_URL`).
 
 `uv run python -m ocr_pipeline ...` works too.
 
@@ -75,8 +83,8 @@ Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
 src/ocr_pipeline/
 ├── __init__.py       package marker
 ├── __main__.py       `python -m ocr_pipeline`
-├── cli.py            argparse subcommands (run / filter) + orchestration
-├── config.py         PipelineConfig, FilterOnlyConfig (Pydantic)
+├── cli.py            argparse subcommands (run / filter / eval / llm-eval) + orchestration
+├── config.py         PipelineConfig, FilterOnlyConfig, EvalConfig, LlmEvalConfig (Pydantic)
 ├── models.py         SpreadResult: one spread's OCR outcome (Layer 1)
 ├── tools.py          tesseract/poppler discovery, subprocess helpers
 ├── ocr.py            render + split a spread, tesseract TSV → paragraphs
@@ -84,6 +92,13 @@ src/ocr_pipeline/
 ├── assemble.py       frontmatter + SpreadResults → one note
 ├── metrics.py        CER/WER: normalisation + edit distance (rapidfuzz)
 ├── evaluate.py       harness: note + removal record vs. local gold spreads
+├── llm/              LLM evaluator (M2-7 gate, M2-8 evaluator): a report, never the note
+│   ├── models.py     answer models (LlmAnswer, verdicts), Accepted / Rejected
+│   ├── validator.py  the gate: validate_response(raw, requested)
+│   ├── request.py    removed lines, decoys, batches, the prompt
+│   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting
+│   ├── evaluator.py  async core: concurrency, timeouts, retries
+│   └── report.py     JSON report; verdict, decoy and gold scores
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
@@ -136,8 +151,10 @@ check.sh                   pre-review gate: lint, types, tests, real-tool smoke 
 | 29 | 2026-11-02 | **Layer 3 returns lines, not a string: the `OcrLine` model** (M2-1, gap 2). `ocr_tsv` becomes the tesseract adapter. A line holds its words, and each word keeps only its text, box and confidence. A line's text and confidence are computed from its words: the confidence is the minimum over word tokens, with punctuation-only tokens kept in a separate bucket. The box is our own small type in pixels of the book-page image. Each line carries a paragraph number, renumbered by the adapter per page side. Hyphen stitching and paragraph breaks move to `to_markdown`. These are frozen dataclasses, and `SpreadResult.left`/`right` become tuples of lines. | Confidence (for the trust score that picks the LLM's input) and position (for roles) are lost once the text is a string. Tesseract's ids and numbering stay in the adapter so the engine can be swapped (Thin-Layer). Printed lines are kept as they are, because stitching is a judgement: the current rule turns `self-` + `referential` into `selfreferential`. The minimum flags one bad word, and punctuation tokens are kept out of it because a TOC leader dot scores 0. Box units (pixels vs page fractions) wait for the first rule that reads position (M2-4). Dataclasses follow decision 20. The note text must not change. |
 | 30 | 2026-11-04 | **A punctuation-only token is any token made entirely of Unicode punctuation, whatever its length** (`OcrWord.is_punctuation`). `.`, `...` and `--` stay out of a line's score; a symbol such as `\|` (Unicode `Sm`) still counts as a word token. | Decision 29 says punctuation-only tokens are kept out of the minimum, and a length-1 check would have let a `...` leader lower a line's score. Not tested on real data: no multi-character punctuation token appears in the 4 saved samples. Revisit when the trust score first selects lines for the LLM, because a garbled token like `.,'` is also skipped, which could make a bad line look more trusted. |
 | 31 | 2026-11-05 | **The LLM evaluator starts with the removed lines**: it judges each entry in `<note>.removed.json`, writes a report and never the note. Other inputs, such as low-confidence lines, come later. | The input already exists, and the harness's removal labels can score the answers, so the pilot needs nothing new upstream. |
-| 32 | 2026-11-05 | **The first LLM runs use a local model on a desktop GPU** (16GB), reached over the local network through an OpenAI-compatible endpoint. The server, model and client are chosen when the evaluator is built (M2-8). | No per-token cost, and the copyrighted scan text stays on our own machines. A smaller model also gives the validator real failures to catch. The standard endpoint keeps a cloud model a configuration change. |
+| 32 | 2026-11-05 | **The first LLM runs use a local model on a desktop GPU** (16GB), reached over the local network through an OpenAI-compatible endpoint. The server, model and client are chosen when the evaluator is built (M2-8). **2026-11-16: the real run may also use a cloud model.** | No per-token cost, and the copyrighted scan text stays on our own machines. A smaller model also gives the validator real failures to catch. The standard endpoint keeps a cloud model a configuration change. 2026-11-16: the book isn't secret, and the cloud accounts are paid ones. |
 | 33 | 2026-11-10 | **LLM requests always use the server's JSON mode, and the gate (`validate_response`) takes the reply as it is**: no fence unwrapping, so a ```` ``` ```` fence or any text around the JSON is rejected as unparseable. | Of 6 real replies (DeepSeek, Gemini and local qwen3:14b, each with and without JSON mode), only Gemini without JSON mode wrapped its answer in a fence. JSON mode gave bare JSON from all three, and better verdicts from qwen. A lenient parser would also accept malformed output we haven't seen yet. |
+| 34 | 2026-11-16 | **The LLM evaluator never stops a run on one batch.** A batch that fails comes back as a `Rejected` value. When no reply arrived at all, it gets a generic `RejectionKind.NO_REPLY` with `raw=""` and a message giving the error type, the attempt count and any response text. Both generic kinds can be split into more specific ones later. **Only network failures are retried**: connection errors, timeouts, HTTP 429 and 5xx. Any other 4xx is not retried and becomes a generic `RejectionKind.HTTP_ERROR` with the status in the message. Any LLM answer is final, including an unparseable one. **Concurrency is configurable**, with defaults of 5 requests for a cloud model and 2 for the local one. | The gate already returns `Rejected` as a value (decision 33), so the report can count every failure the same way. A network failure may succeed on a second try, but the same prompt is likely to get the same kind of answer, and a bad key or bad request fails the same way every time. A local GPU serves 1–2 requests at once; cloud APIs allow more within their rate limits. |
+| 35 | 2026-11-16 | **`httpx` is the evaluator's HTTP client**, used directly against the OpenAI-compatible chat-completions endpoint, with no provider SDK. | The evaluator is async, and the stdlib `urllib` blocks the event loop, so it would need a thread per request. One plain client works for Gemini, DeepSeek and the local Ollama server alike (decision 32), and the evaluator keeps control of timeouts and retries (decision 34). |
 
 ---
 
