@@ -33,3 +33,4 @@ review.md
 
 # Real-answer fetcher (local, like the check script)
 scripts/fetch_llm_answers.py
+review-archive/
