@@ -135,9 +135,10 @@ def test_filter_command_records_collapsed_blank_lines(
     assert note.read_text() == "## Spread 7\nReal sentence.\n\nMore text.\n"
     removed = json.loads(record_path(note).read_text())["runs"][0]["removed"]
     assert removed == [
-        {"spread": 7, "line": 4, "text": ""},
-        {"spread": 7, "line": 5, "text": ""},
-    ]
+        {"spread": 7, "line": n, "text": "", "by": "collapse_blanks", "rule": None,
+         "score": None}
+        for n in (4, 5)
+    ]  # fmt: skip
 
 
 def test_filter_command_can_keep_blank_lines(
@@ -163,8 +164,14 @@ def test_filter_command_appends_to_the_record(
     cli.main()
     runs = json.loads(record_path(note).read_text())["runs"]
     assert [r["command"] for r in runs] == ["filter", "filter"]
-    assert runs[0]["removed"] == [{"spread": 7, "line": 3, "text": "BIBLIOGRAPHY 139"}]
-    assert runs[1]["removed"] == [{"spread": 7, "line": 3, "text": "XII"}]
+    details = {"by": "noise_filter", "score": None}
+    assert runs[0]["removed"] == [
+        {"spread": 7, "line": 3, "text": "BIBLIOGRAPHY 139",
+         "rule": "head_with_page_marker", **details}
+    ]  # fmt: skip
+    assert runs[1]["removed"] == [
+        {"spread": 7, "line": 3, "text": "XII", "rule": "short_caps", **details}
+    ]
 
 
 def test_an_unreadable_pdf_stops_the_run_with_a_clean_error(

@@ -23,7 +23,6 @@ Other modes:
 
 import argparse
 import asyncio
-import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -34,11 +33,14 @@ import httpx
 import pydantic
 
 from ocr_pipeline.assemble import (
+    StaleLines,
     assemble_note,
     lines_path,
+    mark_filtered,
+    read_lines,
     removal_record,
-    renumber_line_scores,
-    write_line_scores,
+    with_details,
+    write_lines,
     write_removal_record,
 )
 from ocr_pipeline.config import (
@@ -196,15 +198,15 @@ def _run_pipeline(config: PipelineConfig) -> None:
             result = f.result()
             ocr_results[result.page] = result
 
-    note, removed, scores = assemble_note(config, ocr_results)
+    note, removed, records = assemble_note(config, ocr_results)
     config.out_file.write_text(note)
     record = write_removal_record(config.out_file, "run", removed, append=False)
-    sidecar = write_line_scores(config.out_file, scores)
+    lines_file = write_lines(config.out_file, records)
     failed = sum(1 for r in ocr_results.values() if not r.success)
     failed_msg = f" ({failed} failed to process)" if failed else ""
     print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
     print(f"removed {len(removed)} lines, listed in {record}")
-    print(f"line scores in {sidecar}")
+    print(f"every line, with its status and score, in {lines_file}")
 
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
@@ -217,14 +219,19 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
         for n, s in removed:
             print(f"  {n:5d}  {s!r}")
     else:
+        entries = with_details(removal_record(text, removed), config.extra_heads)
+        records = None
+        if lines_path(config.file).exists():
+            try:
+                records, entries = mark_filtered(
+                    read_lines(config.file), removed, config.extra_heads
+                )
+            except StaleLines as e:
+                print(f"warning: {e}. Left it unchanged", file=sys.stderr)
         config.file.write_text(clean)
-        record = write_removal_record(
-            config.file, "filter", removal_record(text, removed), append=True
-        )
-        sidecar = lines_path(config.file)
-        if sidecar.exists():
-            scores = json.loads(sidecar.read_text())["lines"]
-            write_line_scores(config.file, renumber_line_scores(scores, removed))
+        if records is not None:
+            write_lines(config.file, records)
+        record = write_removal_record(config.file, "filter", entries, append=True)
         print(
             f"filtered {config.file}: removed {len(removed)} lines, listed in {record}"
         )
