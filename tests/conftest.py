@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from ocr_pipeline import cli
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import OcrBox, OcrLine, OcrWord
+from ocr_pipeline.models import OcrBox, OcrLine, OcrWord, SpreadResult, SpreadStatus
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -69,3 +70,24 @@ def make_line(text: str, paragraph: int = 1) -> OcrLine:
     """An OcrLine with one word per space-separated token."""
     box = OcrBox(0, 0, 1, 1)
     return OcrLine(paragraph, tuple(OcrWord(t, 90.0, box) for t in text.split()))
+
+
+def fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
+    if p == 3:
+        return SpreadResult(page=p, status=SpreadStatus.ERROR, error="stub failure")
+    # each successful spread carries one running head the filter must remove
+    left = (make_line(f"Left {p}."), make_line(f"BIBLIOGRAPHY {100 + p}"))
+    return SpreadResult(
+        page=p,
+        status=SpreadStatus.SUCCESS,
+        left=left,
+        right=(make_line(f"Right {p}."),),
+    )
+
+
+@pytest.fixture
+def stub_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 3-page book whose page 3 fails to render."""
+    monkeypatch.setattr(cli, "check_tools", lambda: None)
+    monkeypatch.setattr(cli, "pdf_page_count", lambda pdf: 3)
+    monkeypatch.setattr(cli, "process_page", fake_process_page)

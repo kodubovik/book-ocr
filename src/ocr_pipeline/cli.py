@@ -23,6 +23,7 @@ Other modes:
 
 import argparse
 import asyncio
+import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +33,14 @@ from typing import Any, TypeVar
 import httpx
 import pydantic
 
-from ocr_pipeline.assemble import assemble_note, removal_record, write_removal_record
+from ocr_pipeline.assemble import (
+    assemble_note,
+    lines_path,
+    removal_record,
+    renumber_line_scores,
+    write_line_scores,
+    write_removal_record,
+)
 from ocr_pipeline.config import (
     EvalConfig,
     FilterOnlyConfig,
@@ -188,13 +196,15 @@ def _run_pipeline(config: PipelineConfig) -> None:
             result = f.result()
             ocr_results[result.page] = result
 
-    note, removed = assemble_note(config, ocr_results)
+    note, removed, scores = assemble_note(config, ocr_results)
     config.out_file.write_text(note)
     record = write_removal_record(config.out_file, "run", removed, append=False)
+    sidecar = write_line_scores(config.out_file, scores)
     failed = sum(1 for r in ocr_results.values() if not r.success)
     failed_msg = f" ({failed} failed to process)" if failed else ""
     print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
     print(f"removed {len(removed)} lines, listed in {record}")
+    print(f"line scores in {sidecar}")
 
 
 def _filter_pipeline(config: FilterOnlyConfig) -> None:
@@ -211,6 +221,10 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
         record = write_removal_record(
             config.file, "filter", removal_record(text, removed), append=True
         )
+        sidecar = lines_path(config.file)
+        if sidecar.exists():
+            scores = json.loads(sidecar.read_text())["lines"]
+            write_line_scores(config.file, renumber_line_scores(scores, removed))
         print(
             f"filtered {config.file}: removed {len(removed)} lines, listed in {record}"
         )

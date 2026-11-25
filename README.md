@@ -68,6 +68,11 @@ Each `run` also writes `<note>.removed.json` next to the note: every line the
 noise filter removed, with its spread and line number. `filter` adds a new run
 to that file instead of replacing it.
 
+`run` also writes `<note>.lines.json`: every OCR line kept in the note, with
+its spread, its line number in the note, its score (the lowest word
+confidence) and its text. `filter` renumbers it to match the cleaned note.
+If the note is edited by hand, the file is stale; re-run `run`.
+
 `llm-eval` sends those removed lines to a model in batches, with real body
 lines mixed in as decoys, and writes a JSON report to `data/work/llm_runs/`.
 It never changes the note. Providers: `gemini`, `deepseek` (keys from
@@ -155,6 +160,7 @@ check.sh                   pre-review gate: lint, types, tests, real-tool smoke 
 | 33 | 2026-11-10 | **LLM requests always use the server's JSON mode, and the gate (`validate_response`) takes the reply as it is**: no fence unwrapping, so a ```` ``` ```` fence or any text around the JSON is rejected as unparseable. | Of 6 real replies (DeepSeek, Gemini and local qwen3:14b, each with and without JSON mode), only Gemini without JSON mode wrapped its answer in a fence. JSON mode gave bare JSON from all three, and better verdicts from qwen. A lenient parser would also accept malformed output we haven't seen yet. |
 | 34 | 2026-11-16 | **The LLM evaluator never stops a run on one batch.** A batch that fails comes back as a `Rejected` value. When no reply arrived at all, it gets a generic `RejectionKind.NO_REPLY` with `raw=""` and a message giving the error type, the attempt count and any response text. Both generic kinds can be split into more specific ones later. **Only network failures are retried**: connection errors, timeouts, HTTP 429 and 5xx. Any other 4xx is not retried and becomes a generic `RejectionKind.HTTP_ERROR` with the status in the message. Any LLM answer is final, including an unparseable one. **Concurrency is configurable**, with defaults of 5 requests for a cloud model and 2 for the local one. | The gate already returns `Rejected` as a value (decision 33), so the report can count every failure the same way. A network failure may succeed on a second try, but the same prompt is likely to get the same kind of answer, and a bad key or bad request fails the same way every time. A local GPU serves 1–2 requests at once; cloud APIs allow more within their rate limits. |
 | 35 | 2026-11-16 | **`httpx` is the evaluator's HTTP client**, used directly against the OpenAI-compatible chat-completions endpoint, with no provider SDK. | The evaluator is async, and the stdlib `urllib` blocks the event loop, so it would need a thread per request. One plain client works for Gemini, DeepSeek and the local Ollama server alike (decision 32), and the evaluator keeps control of timeouts and retries (decision 34). |
+| 36 | 2026-11-24 | **`run` also writes `<note>.lines.json`**: one entry per kept OCR line, with the spread, the note line number, the score and the text. A hyphen-stitched line takes the lowest score of the OCR lines it joins. **Kept-line triage (M3-1)** selects lines with score < 40 or letter share < 0.6. The LLM judges each one `noise`, `keep` or `review`, with 2 lines of context on each side. Known noise from `removed.json` is mixed in as decoys. Pass: recall up from 47.1% on spreads 5, 16, 41, no real line judged `noise`, and no decoy judged `keep`. | The note keeps no scores, and re-running OCR inside triage would repeat ~6 minutes of work. On the gold spreads this rule selects 16 of the 18 noise lines the filter missed, plus about 1 real line in 8. Context makes a real line with one misread word easy to recognize. The text in each entry lets the reader detect a stale file. |
 
 ---
 

@@ -6,41 +6,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import make_line
+from conftest import fake_process_page
 
 from ocr_pipeline import cli
 from ocr_pipeline.assemble import assemble_note, record_path, removal_record
 from ocr_pipeline.config import PipelineConfig
-from ocr_pipeline.models import SpreadResult, SpreadStatus
 from ocr_pipeline.tools import ToolError
-
-
-def _fake_process_page(config: PipelineConfig, p: int) -> SpreadResult:
-    if p == 3:
-        return SpreadResult(page=p, status=SpreadStatus.ERROR, error="stub failure")
-    # each successful spread carries one running head the filter must remove
-    left = (make_line(f"Left {p}."), make_line(f"BIBLIOGRAPHY {100 + p}"))
-    return SpreadResult(
-        page=p,
-        status=SpreadStatus.SUCCESS,
-        left=left,
-        right=(make_line(f"Right {p}."),),
-    )
-
-
-@pytest.fixture
-def stub_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 3-page book whose page 3 fails to render."""
-    monkeypatch.setattr(cli, "check_tools", lambda: None)
-    monkeypatch.setattr(cli, "pdf_page_count", lambda pdf: 3)
-    monkeypatch.setattr(cli, "process_page", _fake_process_page)
 
 
 def test_assemble_note_orders_spreads_by_page(
     make_config: Callable[..., PipelineConfig],
 ) -> None:
-    results = {p: _fake_process_page(make_config(), p) for p in (2, 1)}
-    note, _ = assemble_note(make_config(), results)
+    results = {p: fake_process_page(make_config(), p) for p in (2, 1)}
+    note, _, _ = assemble_note(make_config(), results)
     assert note.startswith("---\ntitle: Sample Book\n")
     assert note.index("## Spread 1") < note.index("## Spread 2")
 
@@ -48,8 +26,8 @@ def test_assemble_note_orders_spreads_by_page(
 def test_assemble_note_without_header(
     make_config: Callable[..., PipelineConfig],
 ) -> None:
-    results = {1: _fake_process_page(make_config(), 1)}
-    note, _ = assemble_note(make_config(no_header=True), results)
+    results = {1: fake_process_page(make_config(), 1)}
+    note, _, _ = assemble_note(make_config(no_header=True), results)
     assert note == "\n## Spread 1\n\nLeft 1.\n\nRight 1.\n"
 
 
