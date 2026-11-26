@@ -18,6 +18,7 @@ Other modes:
   ocr-pipeline filter note.md             # clean in place
   ocr-pipeline eval note.md data/gold/    # score against hand-corrected gold
   ocr-pipeline llm-eval note.md --provider deepseek --limit 2
+  ocr-pipeline llm-eval note.md --provider deepseek --kept
                                           # a model judges the removed lines
 """
 
@@ -25,6 +26,7 @@ import argparse
 import asyncio
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, TypeVar
@@ -50,16 +52,30 @@ from ocr_pipeline.config import (
     PipelineConfig,
 )
 from ocr_pipeline.evaluate import evaluate, format_report
-from ocr_pipeline.llm.client import api_key, make_call, providers
-from ocr_pipeline.llm.evaluator import evaluate_all
-from ocr_pipeline.llm.models import GateResult
+from ocr_pipeline.llm.client import Messages, UsageLog, api_key, make_call, providers
+from ocr_pipeline.llm.evaluator import AnswerModel, evaluate_all
+from ocr_pipeline.llm.kept import (
+    build_kept_batches,
+    build_kept_messages,
+    build_kept_report,
+    format_kept_summary,
+    load_gold,
+    select_suspects,
+)
+from ocr_pipeline.llm.models import GateResult, KeptAnswer, RemovedAnswer
 from ocr_pipeline.llm.report import (
     build_report,
     format_summary,
+    format_usage,
     load_gold_labels,
     write_report,
 )
-from ocr_pipeline.llm.request import build_batches, load_removed_lines
+from ocr_pipeline.llm.request import (
+    L,
+    build_batches,
+    build_messages,
+    load_removed_lines,
+)
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import filter_note
 from ocr_pipeline.ocr import process_page
@@ -157,7 +173,9 @@ def _prepare_args() -> argparse.ArgumentParser:
     )
 
     llm_eval = sub.add_parser(
-        "llm-eval", help="have a model judge the note's removed lines (a report only)"
+        "llm-eval",
+        help="have a model judge the note's removed or suspicious kept lines"
+        " (a report only)",
     )
     llm_eval.add_argument("note", help="note written by `run` (with .removed.json)")
     llm_eval.add_argument(
@@ -173,6 +191,12 @@ def _prepare_args() -> argparse.ArgumentParser:
     llm_eval.add_argument("--batch-size", type=int, help="removed lines per batch")
     llm_eval.add_argument("--decoys-per-batch", type=int, help="default: 3")
     llm_eval.add_argument("--seed", type=int, help="batching and decoy seed")
+    llm_eval.add_argument(
+        "--kept",
+        action="store_true",
+        default=None,
+        help="judge suspicious kept lines (from .lines.json) instead of removed ones",
+    )
     llm_eval.add_argument("--limit", type=int, help="only the first N batches")
     llm_eval.add_argument("--gold-dir", help="gold labels (default: data/gold)")
     llm_eval.add_argument(
@@ -252,34 +276,14 @@ def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
         key = api_key(provider)
     except KeyError as e:
         sys.exit(f"{e.args[0]}. See 'LLM API keys' in review.md.")
-    batches = build_batches(
-        load_removed_lines(config.note),
-        config.note.read_text(),
-        batch_size=config.batch_size,
-        decoys_per_batch=config.decoys_per_batch,
-        seed=config.seed,
-    )[: config.limit]
     concurrency = config.concurrency or provider.concurrency
     timeout_s = config.timeout_s or provider.timeout_s
-    print(
-        f"{config.provider} {model}: {len(batches)} batches,"
-        f" {concurrency} at once, {timeout_s:g}s per attempt"
-    )
-
-    async def run() -> list[GateResult]:
-        # no httpx timeout: the evaluator's asyncio.timeout is the one that counts
-        async with httpx.AsyncClient(timeout=None) as client:
-            call = make_call(client, provider.url, model, key)
-            return await evaluate_all(batches, call, concurrency, timeout_s=timeout_s)
-
-    try:
-        results = asyncio.run(run())
-    except NotImplementedError:
-        sys.exit("evaluate_all isn't written yet (step 10 in review.md)")
+    usage = UsageLog()
     settings = {
         "provider": config.provider,
         "model": model,
         "note": str(config.note),
+        "kept": config.kept,
         "concurrency": concurrency,
         "timeout_s": timeout_s,
         "batch_size": config.batch_size,
@@ -287,10 +291,73 @@ def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
         "seed": config.seed,
         "limit": config.limit,
     }
-    gold = load_gold_labels(config.gold_dir)
-    report = build_report(batches, results, gold, settings)
-    path = write_report(report, config.out_dir, f"{config.provider}-{model}")
-    print(format_summary(report["summary"]))
+
+    def start(n: int) -> None:
+        print(
+            f"{config.provider} {model}: {n} batches,"
+            f" {concurrency} at once, {timeout_s:g}s per attempt"
+        )
+
+    async def run(
+        batches: list[list[L]],
+        messages: Callable[[list[L]], Messages],
+        answer: AnswerModel,
+    ) -> list[GateResult]:
+        # no httpx timeout: the evaluator's asyncio.timeout is the one that counts
+        async with httpx.AsyncClient(timeout=None) as client:
+            call = make_call(
+                client, provider.url, model, key, messages=messages, usage=usage
+            )
+            return await evaluate_all(
+                batches, call, concurrency, timeout_s=timeout_s, answer=answer
+            )
+
+    if config.kept:
+        try:
+            records = read_lines(config.note)
+        except FileNotFoundError:
+            sys.exit(f"no {lines_path(config.note).name}: run `ocr-pipeline run` first")
+        except StaleLines as e:
+            sys.exit(str(e))
+        try:
+            kept_batches = build_kept_batches(
+                select_suspects(records),
+                records,
+                batch_size=config.batch_size,
+                decoys_per_batch=config.decoys_per_batch,
+                seed=config.seed,
+            )[: config.limit]
+        except ValueError as e:
+            sys.exit(str(e))
+        start(len(kept_batches))
+        results = asyncio.run(run(kept_batches, build_kept_messages, KeptAnswer))
+        report = build_kept_report(
+            kept_batches,
+            results,
+            records,
+            load_gold(config.gold_dir),
+            settings,
+            usage,
+        )
+        summary = format_kept_summary(report["summary"])
+        name = f"kept-{config.provider}-{model}"
+    else:
+        batches = build_batches(
+            load_removed_lines(config.note),
+            config.note.read_text(),
+            batch_size=config.batch_size,
+            decoys_per_batch=config.decoys_per_batch,
+            seed=config.seed,
+        )[: config.limit]
+        start(len(batches))
+        results = asyncio.run(run(batches, build_messages, RemovedAnswer))
+        gold = load_gold_labels(config.gold_dir)
+        report = build_report(batches, results, gold, settings, usage)
+        summary = format_summary(report["summary"])
+        name = f"{config.provider}-{model}"
+    path = write_report(report, config.out_dir, name)
+    print(summary)
+    print(format_usage(report["usage"]))
     print(f"report: {path}")
 
 

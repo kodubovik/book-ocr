@@ -120,8 +120,9 @@ class EvalConfig(BaseModel):
 
 
 class LlmEvalConfig(BaseModel):
-    """`ocr-pipeline llm-eval`: judge a note's removed lines with a model.
-    Unset concurrency and timeout come from the provider's defaults."""
+    """`ocr-pipeline llm-eval`: judge a note's removed lines with a model, or
+    with `kept`, its suspicious kept lines (M3-1). Unset concurrency and
+    timeout come from the provider's defaults."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -134,6 +135,7 @@ class LlmEvalConfig(BaseModel):
     decoys_per_batch: int = Field(default=3, ge=0)
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
+    kept: bool = False
     gold_dir: ResolvedPath = Path("data/gold")
     out_dir: ResolvedPath = Path("data/work/llm_runs")
 

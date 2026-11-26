@@ -10,7 +10,7 @@ class SuspectLine:
     text: str
     before: tuple[str, ...]
     after: tuple[str, ...]
-    score: float | None = None
+    score: float | None
     decoy: bool = False
 
     @property

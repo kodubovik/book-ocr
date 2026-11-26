@@ -9,7 +9,7 @@ import json
 import random
 import re
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol, TypeVar
 
 from ocr_pipeline.assemble import record_path
 from ocr_pipeline.llm.models import RemovedAnswer
@@ -20,6 +20,20 @@ _WORD = re.compile(r"[^\W\d_]{2,}")
 # A decoy must read as prose: long enough, with enough real words.
 DECOY_MIN_CHARS = 60
 DECOY_MIN_WORDS = 8
+
+
+class Judged(Protocol):
+    """What the evaluator and the report need from a line in a batch, for
+    removed lines (`LineToJudge`) and kept ones (`SuspectLine`) alike."""
+
+    @property
+    def key(self) -> tuple[int, int]: ...
+
+    @property
+    def decoy(self) -> bool: ...
+
+
+L = TypeVar("L", bound=Judged)
 
 
 class LineToJudge(NamedTuple):

@@ -13,14 +13,16 @@ answer, and the gate decides what it's worth.
 
 import json
 import os
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
 
 import httpx
 
-from ocr_pipeline.llm.request import Batch, build_messages
+from ocr_pipeline.llm.request import Batch, Judged, L
 
 Call = Callable[[Batch], Awaitable[str]]
+Messages = list[dict[str, str]]
 
 # How much of an error response is kept for the report.
 MAX_ERROR_TEXT = 500
@@ -96,15 +98,45 @@ def api_key(provider: Provider) -> str:
     return key
 
 
-def make_call(client: httpx.AsyncClient, url: str, model: str, key: str) -> Call:
-    """A `call(batch) -> reply text` bound to one endpoint, model and key.
-    JSON mode is always on (decision 33). The client should have no timeout
-    of its own: the evaluator's `asyncio.timeout` is the one that counts."""
+@dataclass
+class UsageLog:
+    """Tokens the API reported, per batch (keyed by its line ids) and in
+    total. Every attempt counts, retries too: each one is billed."""
 
-    async def call(batch: Batch) -> str:
+    by_batch: dict[tuple[tuple[int, int], ...], Counter[str]] = field(
+        default_factory=dict
+    )
+
+    def add(self, batch: Sequence[Judged], usage: dict[str, int]) -> None:
+        key = tuple(line.key for line in batch)
+        self.by_batch.setdefault(key, Counter()).update(usage)
+
+    def for_batch(self, batch: Sequence[Judged]) -> dict[str, int]:
+        return dict(self.by_batch.get(tuple(line.key for line in batch), {}))
+
+    def total(self) -> dict[str, int]:
+        return dict(sum(self.by_batch.values(), Counter()))
+
+
+def make_call(
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    key: str,
+    *,
+    messages: Callable[[list[L]], Messages],
+    usage: UsageLog | None = None,
+) -> Callable[[list[L]], Awaitable[str]]:
+    """A `call(batch) -> reply text` bound to one endpoint, model and key;
+    `messages` builds the prompt for a batch. JSON mode is always on
+    (decision 33). With a `usage` log, the tokens of every 2xx reply are
+    added to it. The client should have no timeout of its own: the
+    evaluator's `asyncio.timeout` is the one that counts."""
+
+    async def call(batch: list[L]) -> str:
         body = {
             "model": model,
-            "messages": build_messages(batch),
+            "messages": messages(batch),
             "temperature": 0,
             "response_format": {"type": "json_object"},
         }
@@ -119,9 +151,26 @@ def make_call(client: httpx.AsyncClient, url: str, model: str, key: str) -> Call
             raise TransientError(f"HTTP {status}", response.text[:MAX_ERROR_TEXT])
         if status >= 400:
             raise HttpError(status, response.text[:MAX_ERROR_TEXT])
+        if usage is not None:
+            usage.add(batch, reply_usage(response.text))
         return reply_text(response.text)
 
     return call
+
+
+def reply_usage(body: str) -> dict[str, int]:
+    """The token counts of a chat-completions body (`usage`), e.g.
+    `{"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500}`.
+    Only whole-number fields are kept; `{}` when there's no usage."""
+    try:
+        usage = json.loads(body)["usage"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    if not isinstance(usage, dict):
+        return {}
+    return {
+        k: v for k, v in usage.items() if isinstance(v, int) and not isinstance(v, bool)
+    }
 
 
 def reply_text(body: str) -> str:
