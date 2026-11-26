@@ -5,9 +5,9 @@ from pydantic import ValidationError
 from ocr_pipeline.llm.models import (
     Accepted,
     GateResult,
-    LlmAnswer,
     Rejected,
     RejectionKind,
+    RemovedAnswer,
 )
 
 
@@ -15,7 +15,7 @@ def validate_response(raw: str, requested: list[tuple[int, int]]) -> GateResult:
     """Validate the response from the LLM."""
 
     try:
-        llm_answer = LlmAnswer.model_validate_json(raw)
+        llm_answer = RemovedAnswer.model_validate_json(raw)
 
         llm_pairs_list = [
             (item.spread_number, item.line_number) for item in llm_answer.verdicts

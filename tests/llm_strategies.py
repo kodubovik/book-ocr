@@ -6,7 +6,7 @@ in `test_llm_validator_properties.py`. Import with:
     from llm_strategies import requested_ids, valid_answers, ...
 
 Every generated answer uses the real field names, so a valid one parses into
-`LlmAnswer`. Examples of what each strategy draws are in the docstrings.
+`RemovedAnswer`. Examples of what each strategy draws are in the docstrings.
 """
 
 import json

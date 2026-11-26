@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ocr_pipeline.llm.models import Accepted, GateResult, LlmCandidate
+from ocr_pipeline.llm.models import Accepted, GateResult, RemovedVerdict
 from ocr_pipeline.llm.request import Batch
 
 # Gold labels: spread -> the removed lines labelled as wrongly removed.
@@ -34,7 +34,7 @@ def load_gold_labels(gold_dir: Path) -> GoldLabels:
     return labels
 
 
-def _verdicts_by_key(result: GateResult) -> dict[tuple[int, int], LlmCandidate]:
+def _verdicts_by_key(result: GateResult) -> dict[tuple[int, int], RemovedVerdict]:
     if not isinstance(result, Accepted):
         return {}
     return {(v.spread_number, v.line_number): v for v in result.verdicts}

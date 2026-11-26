@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ocr_pipeline.assemble import record_path
-from ocr_pipeline.llm.models import LlmAnswer
+from ocr_pipeline.llm.models import RemovedAnswer
 
 _SPREAD_HEADING = re.compile(r"^## Spread (\d+)$")
 _WORD = re.compile(r"[^\W\d_]{2,}")
@@ -125,7 +125,7 @@ def build_messages(batch: Batch) -> list[dict[str, str]]:
     """Chat messages for one batch: the rules and the answer schema as the
     system message, the lines as JSON in the user message. Decoys look
     exactly like the other lines."""
-    schema = json.dumps(LlmAnswer.model_json_schema(), indent=1)
+    schema = json.dumps(RemovedAnswer.model_json_schema(), indent=1)
     lines = [
         {"spread_number": line.spread, "line_number": line.line, "text": line.text}
         for line in batch

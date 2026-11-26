@@ -101,7 +101,7 @@ src/ocr_pipeline/
 ├── metrics.py        CER/WER: normalisation + edit distance (rapidfuzz)
 ├── evaluate.py       harness: note + removal record vs. local gold spreads
 ├── llm/              LLM evaluator (M2-7 gate, M2-8 evaluator): a report, never the note
-│   ├── models.py     answer models (LlmAnswer, verdicts), Accepted / Rejected
+│   ├── models.py     answer models (RemovedAnswer, verdicts), Accepted / Rejected
 │   ├── validator.py  the gate: validate_response(raw, requested)
 │   ├── request.py    removed lines, decoys, batches, the prompt
 │   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting
