@@ -81,6 +81,13 @@ lines mixed in as decoys, and writes a JSON report to `data/work/llm_runs/`.
 It never changes the note. Providers: `gemini`, `deepseek` (keys from
 `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`) and `local` (Ollama at `LOCAL_LLM_URL`).
 
+`llm-eval --kept` judges the other side: the kept lines that look like noise
+(from `<note>.lines.json`, decision 36), each with two lines of context, with
+known noise from the removed lines hidden among them as decoys. On the gold
+spreads it reports recall before and after, and any real line the model
+called noise. Every report also records the tokens the API said it used, per
+batch and in total.
+
 `uv run python -m ocr_pipeline ...` works too.
 
 Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
@@ -100,11 +107,13 @@ src/ocr_pipeline/
 ├── assemble.py       frontmatter + SpreadResults → one note
 ├── metrics.py        CER/WER: normalisation + edit distance (rapidfuzz)
 ├── evaluate.py       harness: note + removal record vs. local gold spreads
-├── llm/              LLM evaluator (M2-7 gate, M2-8 evaluator): a report, never the note
-│   ├── models.py     answer models (RemovedAnswer, verdicts), Accepted / Rejected
-│   ├── validator.py  the gate: validate_response(raw, requested)
+├── llm/              LLM evaluator (M2-7 gate, M2-8 evaluator, M3-1 kept lines): a report, never the note
+│   ├── models.py     answer models (RemovedAnswer, KeptAnswer, verdicts), Accepted / Rejected
+│   ├── validator.py  the gate: validate_response(raw, requested, answer model)
 │   ├── request.py    removed lines, decoys, batches, the prompt
-│   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting
+│   ├── suspect.py    SuspectLine: one kept line to judge, with its context
+│   ├── kept.py       kept-line triage: selection, decoys, batches, prompt, K-f scores
+│   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting; token usage
 │   ├── evaluator.py  async core: concurrency, timeouts, retries
 │   └── report.py     JSON report; verdict, decoy and gold scores
 └── py.typed          ships type info (PEP 561)
