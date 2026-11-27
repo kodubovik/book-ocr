@@ -4,10 +4,10 @@ import pytest
 from pydantic import ValidationError
 
 from ocr_pipeline.llm.models import (
-    LlmAnswer,
     NoiseVerdict,
     Rejected,
     RejectionKind,
+    RemovedAnswer,
     RestoreVerdict,
     ReviewVerdict,
 )
@@ -27,19 +27,19 @@ def test_each_verdict_parses_into_its_own_class() -> None:
         _verdict("restore", reason="real text"),
         _verdict("review", reason="unsure"),
     )
-    verdicts = LlmAnswer.model_validate_json(raw).verdicts
+    verdicts = RemovedAnswer.model_validate_json(raw).verdicts
     assert [type(v) for v in verdicts] == [NoiseVerdict, RestoreVerdict, ReviewVerdict]
 
 
 def test_an_unknown_verdict_is_rejected_by_the_union() -> None:
     with pytest.raises(ValidationError) as caught:
-        LlmAnswer.model_validate_json(_answer(_verdict("keep")))
+        RemovedAnswer.model_validate_json(_answer(_verdict("keep")))
     assert caught.value.errors()[0]["type"] == "union_tag_invalid"
 
 
 def test_an_answer_with_extra_keys_is_rejected() -> None:
     with pytest.raises(ValidationError):
-        LlmAnswer.model_validate_json('{"verdicts": [], "note": "done"}')
+        RemovedAnswer.model_validate_json('{"verdicts": [], "note": "done"}')
 
 
 def test_a_rejection_keeps_the_raw_answer() -> None:

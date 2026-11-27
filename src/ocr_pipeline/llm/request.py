@@ -9,10 +9,10 @@ import json
 import random
 import re
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol, TypeVar
 
 from ocr_pipeline.assemble import record_path
-from ocr_pipeline.llm.models import LlmAnswer
+from ocr_pipeline.llm.models import RemovedAnswer
 
 _SPREAD_HEADING = re.compile(r"^## Spread (\d+)$")
 _WORD = re.compile(r"[^\W\d_]{2,}")
@@ -20,6 +20,20 @@ _WORD = re.compile(r"[^\W\d_]{2,}")
 # A decoy must read as prose: long enough, with enough real words.
 DECOY_MIN_CHARS = 60
 DECOY_MIN_WORDS = 8
+
+
+class Judged(Protocol):
+    """What the evaluator and the report need from a line in a batch, for
+    removed lines (`LineToJudge`) and kept ones (`SuspectLine`) alike."""
+
+    @property
+    def key(self) -> tuple[int, int]: ...
+
+    @property
+    def decoy(self) -> bool: ...
+
+
+L = TypeVar("L", bound=Judged)
 
 
 class LineToJudge(NamedTuple):
@@ -125,7 +139,7 @@ def build_messages(batch: Batch) -> list[dict[str, str]]:
     """Chat messages for one batch: the rules and the answer schema as the
     system message, the lines as JSON in the user message. Decoys look
     exactly like the other lines."""
-    schema = json.dumps(LlmAnswer.model_json_schema(), indent=1)
+    schema = json.dumps(RemovedAnswer.model_json_schema(), indent=1)
     lines = [
         {"spread_number": line.spread, "line_number": line.line, "text": line.text}
         for line in batch

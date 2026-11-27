@@ -123,37 +123,37 @@ def _caps_garble(s: str) -> bool:
     return upper / len(letters) >= _CAPS_RATIO
 
 
-def is_noise_line(s: str, head_phrases: list[str]) -> bool:
-    """Return True when a body line is OCR noise (running head, page num,
-    gutter junk). Never returns True for markdown-structural lines
+def noise_rule(s: str, head_phrases: list[str]) -> str | None:
+    """The name of the rule that makes a body line OCR noise (running head,
+    page num, gutter junk), or None. Always None for markdown-structural lines
     ('#', '*', '!', '[' — headings, emphasis, images, links)."""
     if not s or s.startswith(("#", "*", "!", "[")):
-        return False
+        return None
     # 1. punctuation/symbol-only fragments: "|", "'", "'", "}", ". |"
     if _SYMBOLS.match(s):
-        return True
+        return "symbols"
     # 2. bare lowercase roman page numbers: ix, xi, xiv, xx
     if _ROMAN_NUM.match(s):
-        return True
+        return "roman_page_number"
     # 3. page number + ALL-CAPS running head: "6 A. N, AUTHOR"
     if _NUM_HEAD.match(s):
-        return True
+        return "page_number_head"
     # 4. known head with a leading/trailing page marker: "INTRODUCTION xiii",
     #    "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR '"
     m = _PAGE_TRAIL.match(s)
     if m and m.group("body") in head_phrases and m.group("body") != s:
-        return True
+        return "head_with_page_marker"
     # 5. known running head + page number on the same line (an "i " footnote
     #    marker or similar junk prefix is tolerated: "i CHAPTER TITLE... 79")
     s_head = re.sub(r"^[xvi]+ ", "", s)
     for phrase in NOISE_RUNNING_HEADS:
         if s.startswith(phrase + " ") and s[len(phrase) + 1 :].isdigit():
-            return True
+            return "running_head_with_page"
         if s_head.startswith(phrase + " ") and s_head[len(phrase) + 1 :].isdigit():
-            return True
+            return "running_head_with_page"
     # 6. long caps-garble lines from page edges (see _caps_garble)
     if _caps_garble(s):
-        return True
+        return "caps_garble"
     # 7. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
     #    "I ee" — no sentence-ending punctuation, not a real short word.
     if (
@@ -162,9 +162,14 @@ def is_noise_line(s: str, head_phrases: list[str]) -> bool:
         and s[-1] not in ".,;:!?…\"'\u2019\u201d)}]"
         and s.lower().strip(" .") not in SAFE_SHORT_WORDS
     ):
-        return True
+        return "short_fragment"
     # 8. very short all-caps junk: "G", "Y]", "XII"
-    return len(s) <= 4 and s.isupper()
+    return "short_caps" if len(s) <= 4 and s.isupper() else None
+
+
+def is_noise_line(s: str, head_phrases: list[str]) -> bool:
+    """True when any noise rule matches the line (see noise_rule)."""
+    return noise_rule(s, head_phrases) is not None
 
 
 def cleanup_note(

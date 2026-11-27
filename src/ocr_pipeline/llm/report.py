@@ -16,7 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ocr_pipeline.llm.models import Accepted, GateResult, LlmCandidate
+from ocr_pipeline.llm.client import UsageLog
+from ocr_pipeline.llm.models import Accepted, GateResult, KeptVerdict, RemovedVerdict
 from ocr_pipeline.llm.request import Batch
 
 # Gold labels: spread -> the removed lines labelled as wrongly removed.
@@ -34,7 +35,9 @@ def load_gold_labels(gold_dir: Path) -> GoldLabels:
     return labels
 
 
-def _verdicts_by_key(result: GateResult) -> dict[tuple[int, int], LlmCandidate]:
+def _verdicts_by_key(
+    result: GateResult,
+) -> dict[tuple[int, int], RemovedVerdict | KeptVerdict]:
     if not isinstance(result, Accepted):
         return {}
     return {(v.spread_number, v.line_number): v for v in result.verdicts}
@@ -91,18 +94,48 @@ def build_report(
     results: list[GateResult],
     gold: GoldLabels,
     settings: dict[str, Any],
+    usage: UsageLog | None = None,
 ) -> dict[str, Any]:
     """Everything needed to read the run back later: the settings, each batch
-    (decoys marked) with its result, and the summary."""
+    (decoys marked) with its result, the summary and the tokens used."""
+    return assemble_report(
+        summarise(batches, results, gold),
+        [[line._asdict() for line in batch] for batch in batches],
+        results,
+        settings,
+        usage.total() if usage else {},
+        [usage.for_batch(b) if usage else {} for b in batches],
+    )
+
+
+def assemble_report(
+    summary: dict[str, Any],
+    lines: list[list[dict[str, Any]]],
+    results: list[GateResult],
+    settings: dict[str, Any],
+    usage: dict[str, int],
+    batch_usage: list[dict[str, int]],
+) -> dict[str, Any]:
+    """The report's layout, shared by the removed-line and kept-line runs."""
     return {
         "date": datetime.now().isoformat(timespec="seconds"),
         "settings": settings,
-        "summary": summarise(batches, results, gold),
+        "summary": summary,
+        "usage": usage,
         "batches": [
-            {"lines": [line._asdict() for line in batch], **_result_record(result)}
-            for batch, result in zip(batches, results, strict=True)
+            {"lines": batch, **_result_record(result), "usage": used}
+            for batch, result, used in zip(lines, results, batch_usage, strict=True)
         ],
     }
+
+
+def format_usage(usage: dict[str, int]) -> str:
+    """One console line: the tokens the run used, as the API reported them."""
+    if not usage:
+        return "tokens    not reported"
+    names = ("prompt_tokens", "completion_tokens", "total_tokens")
+    shown = [f"{k.removesuffix('_tokens')} {usage[k]:,}" for k in names if k in usage]
+    return "tokens    " + ", ".join(shown)
 
 
 def write_report(report: dict[str, Any], out_dir: Path, name: str) -> Path:

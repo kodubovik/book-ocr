@@ -6,8 +6,15 @@ import json
 import httpx
 import pytest
 
-from ocr_pipeline.llm.client import HttpError, TransientError, make_call, reply_text
-from ocr_pipeline.llm.request import LineToJudge
+from ocr_pipeline.llm.client import (
+    HttpError,
+    TransientError,
+    UsageLog,
+    make_call,
+    reply_text,
+    reply_usage,
+)
+from ocr_pipeline.llm.request import LineToJudge, build_messages
 
 URL = "https://llm.test/v1/chat/completions"
 BATCH = [LineToJudge(5, 10, "137")]
@@ -21,7 +28,10 @@ def _completion(content: object) -> dict[str, object]:
 def _call(handler: httpx.MockTransport) -> str:
     async def go() -> str:
         async with httpx.AsyncClient(transport=handler) as client:
-            return await make_call(client, URL, "test-model", "secret")(BATCH)
+            call = make_call(
+                client, URL, "test-model", "secret", messages=build_messages
+            )
+            return await call(BATCH)
 
     return asyncio.run(go())
 
@@ -95,3 +105,33 @@ def test_a_long_error_body_is_cut() -> None:
 def test_a_2xx_body_of_the_wrong_shape_comes_back_whole(body: str) -> None:
     """It's still an answer: the gate rejects it, and the report shows it."""
     assert reply_text(body) == body
+
+
+def test_usage_is_read_from_the_reply() -> None:
+    body = json.dumps(
+        {
+            **_completion(ANSWER),
+            "usage": {"prompt_tokens": 900, "completion_tokens": 40, "x": "skip"},
+        }
+    )
+    assert reply_usage(body) == {"prompt_tokens": 900, "completion_tokens": 40}
+    assert reply_usage(json.dumps(_completion(ANSWER))) == {}
+    assert reply_usage("not json") == {}
+
+
+def test_every_billed_reply_is_added_to_the_usage_log() -> None:
+    usage = UsageLog()
+    body = {**_completion(ANSWER), "usage": {"prompt_tokens": 50, "total_tokens": 60}}
+
+    async def go() -> None:
+        transport = _respond(200, body)
+        async with httpx.AsyncClient(transport=transport) as client:
+            call = make_call(
+                client, URL, "m", "k", messages=build_messages, usage=usage
+            )
+            await call(BATCH)
+            await call(BATCH)  # a retry of the same batch is billed too
+
+    asyncio.run(go())
+    assert usage.for_batch(BATCH) == {"prompt_tokens": 100, "total_tokens": 120}
+    assert usage.total() == {"prompt_tokens": 100, "total_tokens": 120}

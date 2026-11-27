@@ -38,17 +38,38 @@ class NoiseVerdict(BaseVerdict):
     verdict: Literal["noise"]
 
 
-LlmCandidate = Annotated[
+class KeepVerdict(BaseVerdict):
+    verdict: Literal["keep"]
+
+
+class KeptNoiseVerdict(BaseVerdict):
+    verdict: Literal["noise"]
+    reason: NonEmptyStr
+
+
+RemovedVerdict = Annotated[
     NoiseVerdict | RestoreVerdict | ReviewVerdict, Field(discriminator="verdict")
 ]
 
+KeptVerdict = Annotated[
+    KeptNoiseVerdict | KeepVerdict | ReviewVerdict, Field(discriminator="verdict")
+]
 
-class LlmAnswer(BaseModel):
-    """One full answer from the model: a verdict for each requested line."""
+
+class RemovedAnswer(BaseModel):
+    """The model's answer on removed lines (M2-8): a verdict for each requested line."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    verdicts: tuple[LlmCandidate, ...]
+    verdicts: tuple[RemovedVerdict, ...]
+
+
+class KeptAnswer(BaseModel):
+    """The model's answer on kept lines (M3-1): a verdict for each requested line."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    verdicts: tuple[KeptVerdict, ...]
 
 
 class RejectionKind(StrEnum):
@@ -63,7 +84,7 @@ class RejectionKind(StrEnum):
 class Accepted:
     """An answer that passed the gate."""
 
-    verdicts: tuple[LlmCandidate, ...]
+    verdicts: tuple[RemovedVerdict | KeptVerdict, ...]
 
 
 @dataclass(frozen=True)

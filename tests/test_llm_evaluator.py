@@ -162,3 +162,23 @@ def test_one_failing_batch_does_not_stop_the_others() -> None:
     results = asyncio.run(evaluate_all(_batches(3), call, 3, timeout_s=1))
     kinds = [r.kind if isinstance(r, Rejected) else "accepted" for r in results]
     assert kinds == ["accepted", RejectionKind.HTTP_ERROR, "accepted"]
+
+
+def test_the_answer_model_reaches_the_gate() -> None:
+    """With the kept-line model, a reply of "noise" without a reason is
+    rejected; the removed-line default accepts it (K-i)."""
+    from ocr_pipeline.llm.models import KeptAnswer
+
+    async def go(kept: bool) -> GateResult:
+        call = FakeCall([answer_text])
+        sem = asyncio.Semaphore(1)
+        if kept:
+            return await evaluate_batch(
+                BATCH, call, sem, timeout_s=1, base_delay=0.0, answer=KeptAnswer
+            )
+        return await evaluate_batch(BATCH, call, sem, timeout_s=1, base_delay=0.0)
+
+    answer_text = answer(BATCH)
+    assert isinstance(asyncio.run(go(False)), Accepted)
+    rejected = asyncio.run(go(True))
+    assert isinstance(rejected, Rejected) and rejected.kind == RejectionKind.SCHEMA

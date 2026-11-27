@@ -77,7 +77,9 @@ def test_report_keeps_each_batch_with_its_result(tmp_path: Path) -> None:
         "kind": "no_reply",
         "message": "no reply (3 attempts, last: ConnectError)",
         "raw": "",
+        "usage": {},
     }
+    assert saved["usage"] == {}
 
 
 def test_gold_labels_come_from_the_labels_files(tmp_path: Path) -> None:

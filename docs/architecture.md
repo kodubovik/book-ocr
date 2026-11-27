@@ -15,7 +15,7 @@ Other files have other jobs:
 - **Status, next steps and review findings** go in `review.md` (local).
 - **Design reasoning** (why four layers, build vs. rent) stays in the vault.
 
-Last reviewed: 2026-11-18.
+Last reviewed: 2026-11-26.
 
 ## Layers → modules
 
@@ -24,8 +24,8 @@ Last reviewed: 2026-11-18.
 | 1 Physical / image | Deskew, dewarp, crop page edges, denoise. Split spreads | `ocr.process_page`: render with `pdftoppm`, split into exact halves with `pdftoppm -x/-y/-W/-H` | **Split only.** No deskew, crop or denoise. A failed crop gives a failed spread (gap 6, closed) |
 | 2 Layout | Region map with *roles* (running-head band, page-number band, body, footnotes), from a per-book template | Nothing. Running heads are found later by text rules in `noise_filter` | **Missing** |
 | 3 Text + typography | Engine behind an interface: region image → styled lines (`OcrLine`) | `ocr.ocr_tsv`: tesseract TSV → `OcrLine`s (words with box and confidence, a computed line score). No engine interface yet, and no style | **Works** (gap 2 closed) |
-| — Assembly | Filter at assembly by role, non-destructively | `assemble.assemble_note` + `noise_filter.cleanup_note`: text-only rules on the joined note | **Works; removals recorded** in `<note>.removed.json` (no roles yet, see gap 4) |
-| — LLM evaluator | Deterministic code picks the input (removed lines; later low-confidence lines and non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | `llm/models.py` + `llm/validator.py`: the response model (`LlmAnswer`, one verdict per line: `noise`, `restore` or `review`) and the gate `validate_response(raw, requested)`, which returns `Accepted` or a typed `Rejected` and never raises. `llm/request.py` (batches, decoys, prompt), `llm/client.py` (`httpx`, `TransientError`/`HttpError`), `llm/evaluator.py` (semaphore, per-attempt timeout, retries with back-off; failures are `Rejected` values), `llm/report.py`, `ocr-pipeline llm-eval` | **Works** (gap 7 closed). Input: removed lines only. A batch version of Layer 4's Node 2, without LangGraph or HITL |
+| — Assembly | Filter at assembly by role, non-destructively | `assemble.assemble_note` + `noise_filter.cleanup_note`: text-only rules on the joined note | **Works; removals recorded** in `<note>.removed.json` (no roles yet, see gap 4). Every line, with a permanent number, score and status, in `<note>.lines.json` (decision 36), the input for kept-line triage. `filter` still rewrites the note's text in place; it will rebuild it from `lines.json` in M3-2 |
+| — LLM evaluator | Deterministic code picks the input (removed lines; since M3-1 also suspicious kept lines; later non-words), the LLM judges it, a typed response model validates the answer. The result is a report. It never writes the note | `llm/models.py` + `llm/validator.py`: the response model (`RemovedAnswer`, one verdict per line: `noise`, `restore` or `review`) and the gate `validate_response(raw, requested)`, which returns `Accepted` or a typed `Rejected` and never raises. `llm/request.py` (batches, decoys, prompt), `llm/client.py` (`httpx`, `TransientError`/`HttpError`), `llm/evaluator.py` (semaphore, per-attempt timeout, retries with back-off; failures are `Rejected` values), `llm/report.py`, `ocr-pipeline llm-eval`. Kept lines (M3-1): `llm/suspect.py` (`SuspectLine`), `llm/kept.py` (selection, decoys, batches, prompt, K-f scores), `KeptAnswer` through the same gate, `llm-eval --kept`; reports carry token usage | **Works** (gap 7 closed). Input: removed lines, and kept lines since M3-1. A batch version of Layer 4's Node 2, without LangGraph or HITL |
 | 4 Audit | LangGraph state machine: anomaly scan → LLM evaluation → HITL triage → frontmatter | Nothing | **Not started** (by design, after Layers 1–3 and the evaluator) |
 | — Evaluation harness | Score output on real pages; compare engines | `evaluate.py` + `metrics.py` (`ocr-pipeline eval`): CER/WER, removal precision/recall and missed noise against 3 local gold spreads; unit tests and a 2-page real-tool smoke run in `check.sh` | **Works** (gap 3, closed). Results: [`evaluation.md`](evaluation.md). No engine comparison yet |
 
@@ -42,15 +42,17 @@ input (decision 20).
 PDF page ─ pdftoppm ─► PNG halves ─ tesseract TSV ─► OcrLine[] (per half)
    ─► SpreadResult(page, status, left, right)
    ─► Markdown per spread ─► joined note ─ cleanup_note ─► final note
-                                             └─► removed lines → <note>.removed.json
+                                             ├─► removed lines → <note>.removed.json
+                                             └─► all lines + score, status → <note>.lines.json
 ```
 
-**Beside the note path** (both built; both only read the note):
+**Beside the note path** (all built; all only read the note and its files).
 
 ```text
 final note ──────────────┐
 <note>.removed.json ─────┼─► harness (vs. local gold spreads) ─► CER/WER, removal P/R, missed noise
                          └─► batches + decoys ─► LLM ─► gate ─► Accepted / Rejected[] ─► report (decoys, gold)
+<note>.lines.json ─► suspects + context, removed lines as decoys ─► LLM ─► gate (KeptAnswer) ─► report (recall, K-f checks)
 ```
 
 **Target** (vault: *Critical design constraint*, *Layer 4 Architecture*):
@@ -71,8 +73,8 @@ priority order.
    Every removal goes to `<note>.removed.json` with its spread, line number
    and text. `run` replaces the record and `filter` appends to it. On the
    real Maturana scan it recorded 245 removals across 82 of 85 spreads, none
-   of them real text. Still missing: *which rule* removed each line. That
-   comes with roles (gap 4).
+   of them real text. Since 2026-11-25 each
+   entry also says which rule removed the line (decision 36).
 6. ~~**Silent failures.**~~ **Closed 2026-10-26** (README decision 24). A
    failed render, crop or tesseract call gives a failed spread with its
    reason, and the page images are kept. An unreadable PDF stops the run with
