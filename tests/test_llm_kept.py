@@ -319,3 +319,32 @@ def test_llm_eval_kept_end_to_end(
         "prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220
     }  # fmt: skip
     assert [b["usage"]["total_tokens"] for b in report["batches"]] == [110, 110]
+
+
+def test_a_gold_spread_is_only_scored_when_all_its_suspects_were_sent() -> None:
+    """A --limit run that stops part-way through spread 5 mustn't report
+    recall for it (the 2026-11-26 run showed 47.1% → 88.2% that way)."""
+    batches, results = _batches_and_results("keep", "noise")
+    summary = summarise_kept(batches[:1], results[:1], RECORDS, GOLD)
+    assert "gold" not in summary
+    assert summary["gold_not_scored"] == [5]
+    assert "recall_up" not in summary["checks"]
+    assert "not scored, not all their lines sent: spreads 5" in format_kept_summary(
+        summary
+    )
+
+
+def test_the_prompt_calls_page_numbers_and_running_heads_noise() -> None:
+    """Two decoys, `BIBLIOGRAPHY 139` and `141`, came back `keep` on
+    2026-11-26: the prompt didn't say what noise is."""
+    system, _ = build_kept_messages(select_suspects(RECORDS)[:1])
+    assert "page numbers on their own" in system["content"]
+    assert "running heads" in system["content"]
+
+
+def test_decoys_come_only_from_rules_with_no_known_real_text_hit() -> None:
+    """KT-1: `GLOSSARY 138` was a real TOC entry removed by rule 4."""
+    toc: LineRecord = {**rec(14, "GLOSSARY 138", filtered=True)}
+    toc["rule"] = "head_with_page_marker"
+    pool = decoy_pool([*RECORDS, toc], random.Random(0))
+    assert sorted(d.line for d in pool) == [4, 10]

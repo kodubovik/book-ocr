@@ -27,6 +27,14 @@ in as decoys, puts every reply through the gate, and scores the verdicts
 against the decoys and the gold labels. The report goes to
 `data/work/llm_runs/` (local only).
 
+With `--kept` it judges the suspicious lines the filter kept instead (README
+decision 36), with removed lines hidden among them as decoys, and scores the
+gold spreads' missed noise:
+
+```bash
+uv run ocr-pipeline llm-eval out/package.md --provider deepseek --kept
+```
+
 ## Method
 
 **Gold text** (`data/gold/spread_NNN.md`, local only because the book is
@@ -81,8 +89,62 @@ Three spreads of *Autopoiesis and Cognition* (Maturana & Varela, 1980),
 ## Results
 
 The note is the 2026-10-15 run of the whole book (tesseract `eng`, 300 DPI,
-`--psm 6`, spreads split into halves, noise-filtered). Each new row is added
-on top and is never edited, so the table shows the history.
+`--psm 6`, spreads split into halves, noise-filtered), re-run on 2026-11-26
+with the same text to add `lines.json`. Each new row is added on top and is
+never edited, so the table shows the history.
+
+### 2026-11-26: kept-line triage (M3-1)
+
+Can a model find the noise the filter kept, without calling real text noise?
+`deepseek-chat`, JSON mode, temperature 0. Selection: kept OCR lines with a
+score below 40 or a letter share below 0.6, which is 473 lines (8.8% of the
+kept OCR lines). Each is shown with 2 note lines before and after. 24 batches
+of 20, with 3 decoys each (seed 0): lines the filter removed, under their own
+line numbers, placed at a random spot in their own spread. 5 requests at once,
+120 s per attempt.
+
+| Measure | Result |
+| ------- | ------ |
+| Batches accepted by the gate | 24 of 24 |
+| Verdicts on the 473 suspects | `noise` 68, `keep` 405, `review` 0 |
+| Gold spreads (5, 16, 41): missed-noise lines selected | 16 of 18 |
+| … of those judged `noise` | 16 of 16 |
+| Recall on the gold spreads | 47.1% → **94.1%** |
+| Real lines on the gold spreads judged `noise` | **0** of 18 selected |
+| Decoys judged `noise` | 69 of 72 (`keep` 3) |
+| Tokens (as reported by the API) | 89,037 in (17,024 of them cache hits), 13,703 out |
+
+What it says:
+
+- **On the gold spreads it does what it should.** Every selected noise line
+  is caught, and no real line is called noise. The two lines it can't reach
+  aren't selected: `| CONCLUSIONS 53` and `a` score high.
+- **The decoy check failed, but mostly on the filter's mistakes.** Of the 3
+  decoys judged `keep`, two are real table-of-contents entries the filter had
+  removed as running heads: `GLOSSARY 138` (spread 45, after
+  `APPENDIX: The Nervous System 124`) and `INDEX OF NAMES 141` (spread 4,
+  after `BIBLIOGRAPHY 139`). The model was right; removed lines aren't all
+  noise outside the gold spreads, so they aren't sound decoys. The third,
+  `XX INTRODUCTION`, is a real running head: a model miss. The 2026-11-18
+  run had judged all three removals `noise`.
+- **Outside the gold spreads it calls some real text noise.** Checked by eye,
+  52 of the 68 `noise` verdicts are outside the gold spreads. At least 3 are
+  real: the section headings `k POST SCRIPTUM` (spread 43) and
+  `' MY BOOK TITLE` (spread 44), and a line of prose,
+  `f Self-reproduction. Self-reproduction takes place when a unity produces`
+  (spread 65), called a running head. The rest read as garble or running
+  heads. It never answered `review`.
+
+**Limits:** one book, one model, one run, three gold spreads with 18 noise
+lines; the gold result is strong but small. Precision outside the gold
+spreads is a hand check, not a measurement. Decoys from `removed.json`
+assume the filter's removals are noise, which this run shows is false for
+some table-of-contents lines.
+
+*2026-11-27:* decoys now come only from the filter rules with no known hit on
+real text (`symbols`, `short_fragment`, `roman_page_number`). Re-scored with
+that rule, this run's decoys pass: 41 of 41 judged `noise`. All three misses
+came from rule 4. Not a new run: the same verdicts, counted again.
 
 ### 2026-11-18: LLM evaluator
 

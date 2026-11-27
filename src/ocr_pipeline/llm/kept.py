@@ -30,6 +30,10 @@ from ocr_pipeline.llm.suspect import SuspectLine
 SCORE_BELOW = 40.0
 LETTER_SHARE_BELOW = 0.6
 CONTEXT = 2
+# Decoys come only from filter rules with no known hit on real text (KT-1):
+# rule 4 (`head_with_page_marker`) removed real table-of-contents entries such
+# as `GLOSSARY 138` (NF-8), so a removed line isn't always noise.
+DECOY_RULES = frozenset({"symbols", "short_fragment", "roman_page_number"})
 
 KeptBatch = list[SuspectLine]
 
@@ -77,9 +81,10 @@ def select_suspects(records: list[LineRecord]) -> list[SuspectLine]:
 
 
 def decoy_pool(records: list[LineRecord], rng: random.Random) -> list[SuspectLine]:
-    """Every line the noise filter removed, as a decoy (K-e): under its own
-    permanent number (K-j), with the context of a random place among the kept
-    lines of its own spread (K-h). Spreads with no kept line give none."""
+    """Lines the noise filter removed by a rule in DECOY_RULES, as decoys
+    (K-e, KT-1): under their own permanent number (K-j), with the context of a
+    random place among the kept lines of their own spread (K-h). Spreads with
+    no kept line give none."""
     kept = [r for r in records if r["status"] == "kept"]
     places: dict[int, list[int]] = {}
     for at, r in enumerate(kept):
@@ -90,6 +95,7 @@ def decoy_pool(records: list[LineRecord], rng: random.Random) -> list[SuspectLin
         spread = r["spread"]
         if (
             r["by"] != "noise_filter"
+            or r["rule"] not in DECOY_RULES
             or not r["ocr"]
             or spread is None
             or spread not in places
@@ -135,13 +141,16 @@ def build_kept_batches(
 
 KEPT_RULES = """\
 An OCR clean-up step kept the lines below in the text of a scanned book, but
-they look suspicious: each may be OCR noise (garbled characters from figures,
-diagrams, stains or page edges) rather than real text. Judge each line. The
-lines before and after it are context from the book: use them, don't judge them.
-- "noise": the line is OCR noise and should be removed. Give a reason.
-- "keep": the line is real text, even with misread characters: prose, a
-  heading, a table-of-contents or index line, a caption, a formula, verse or
-  text in another language. Give no reason.
+they look suspicious: each may be noise rather than the book's text. Noise is
+garbled characters (from figures, diagrams, stains or page edges), stray
+symbols, page numbers on their own, and running heads (the book or chapter
+title printed at the top of every page, usually with a page number). Judge
+each line. The lines before and after it are context from the book: use them,
+don't judge them.
+- "noise": the line is noise and should be removed. Give a reason.
+- "keep": the line is the book's text, even with misread characters: prose, a
+  chapter or section heading, a table-of-contents or index line, a caption, a
+  formula, verse or text in another language. Give no reason.
 - "review": you can't tell; a human should decide. Give a reason.
 Answer every line exactly once, identified by its spread_number and line_number.
 Reply with JSON only, matching this JSON schema:
@@ -234,10 +243,17 @@ def summarise_kept(
         "verdicts": dict(verdicts),
         "decoys": dict(decoys),
     }
+    # Score only the gold spreads whose suspects were all sent: a --limit run
+    # stops part-way, and a half-judged spread would inflate recall.
+    sent = {line.key for batch in batches for line in batch}
+    unsent = {s.spread for s in select_suspects(records) if s.key not in sent}
     in_note = {r["spread"] for r in records}
-    gold_here = {s: g for s, g in gold.items() if s in in_note}
+    gold_here = {s: g for s, g in gold.items() if s in in_note and s not in unsent}
+    skipped = sorted(s for s in gold if s in in_note and s in unsent)
     if gold_here:
         summary["gold"] = _gold_summary(records, judged, gold_here)
+    if skipped:
+        summary["gold_not_scored"] = skipped
     summary["checks"] = _checks(summary)
     return summary
 
@@ -338,6 +354,11 @@ def format_kept_summary(summary: dict[str, Any]) -> str:
             f" {len(gold['real_judged_noise'])}",
         ]
         out += [f"            - {text!r}" for text in gold["real_judged_noise"]]
+    if skipped := summary.get("gold_not_scored"):
+        out.append(
+            f"gold      not scored, not all their lines sent: spreads"
+            f" {', '.join(map(str, skipped))}"
+        )
     checks = summary["checks"]
     if checks:
         failed = [name for name, ok in checks.items() if not ok]
