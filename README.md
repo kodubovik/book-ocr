@@ -39,6 +39,9 @@ uv run ruff check .          # lint
 uv run pytest                # tests (no tesseract/poppler needed; OCR is stubbed)
 ```
 
+`uv sync` also installs `langgraph` and `langgraph-checkpoint-sqlite`, which
+`audit` uses for its graph and checkpoints (decision 37).
+
 Before asking for a review, run `./check.sh`. It runs ruff (lint and format),
 mypy and pytest, then a smoke run with the real tools on a generated 2-page
 PDF: a normal run, a tesseract failure and a page past the end. It exits 1 if
@@ -59,6 +62,9 @@ uv run ocr-pipeline filter note.md --no-remove-blank-lines   # keep blank runs
 
 uv run ocr-pipeline eval note.md data/gold/                   # score against gold
 uv run ocr-pipeline llm-eval note.md --provider deepseek      # a model judges the removals
+uv run ocr-pipeline audit note.md --provider deepseek         # judge kept lines, apply noise
+uv run ocr-pipeline audit note.md --from-run data/work/llm_runs/<report>.json   # replay, no call
+uv run ocr-pipeline audit --resume <run id>                   # continue a stopped run
 ```
 
 The output file gets the `--format` extension (`.md`) appended unless its
@@ -88,6 +94,14 @@ spreads it reports recall before and after, and any real line the model
 called noise. Every report also records the tokens the API said it used, per
 batch and in total.
 
+`audit` runs the kept-line triage as a LangGraph graph and applies the result
+(decisions 37, 38). Every `noise` verdict is applied; `review` lines are
+listed, not applied. It writes `<note>.audited.md` with its `.lines.json`,
+`.removed.json` and `.run.json` next to the note, and leaves the input files
+as they are. It prints a run id; `--resume <id>` continues a stopped run from
+its last checkpoint (`data/work/audit.sqlite`) without repeating finished LLM
+calls. `--from-run` replays the verdicts of a saved `llm-eval --kept` report.
+
 `uv run python -m ocr_pipeline ...` works too.
 
 Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
@@ -98,7 +112,7 @@ Test corpus: *Autopoiesis and Cognition* by Maturana & Varela.
 src/ocr_pipeline/
 ├── __init__.py       package marker
 ├── __main__.py       `python -m ocr_pipeline`
-├── cli.py            argparse subcommands (run / filter / eval / llm-eval) + orchestration
+├── cli.py            argparse subcommands (run / filter / eval / llm-eval / audit) + orchestration
 ├── config.py         PipelineConfig, FilterOnlyConfig, EvalConfig, LlmEvalConfig (Pydantic)
 ├── models.py         SpreadResult: one spread's OCR outcome (Layer 1)
 ├── tools.py          tesseract/poppler discovery, subprocess helpers
@@ -116,6 +130,9 @@ src/ocr_pipeline/
 │   ├── client.py     httpx call to an OpenAI-compatible endpoint; error sorting; token usage
 │   ├── evaluator.py  async core: concurrency, timeouts, retries
 │   └── report.py     JSON report; verdict, decoy and gold scores
+├── graph/            M3-2 `audit`: LangGraph state machine over the kept-line triage
+│   ├── state.py      State: the graph's typed state (Layer 1)
+│   └── …             nodes, graph, apply/render of the audited files
 └── py.typed          ships type info (PEP 561)
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
@@ -173,6 +190,8 @@ check.sh                   pre-review gate: lint, types, tests, real-tool smoke 
 | 34 | 2026-11-16 | **The LLM evaluator never stops a run on one batch.** A batch that fails comes back as a `Rejected` value. When no reply arrived at all, it gets a generic `RejectionKind.NO_REPLY` with `raw=""` and a message giving the error type, the attempt count and any response text. Both generic kinds can be split into more specific ones later. **Only network failures are retried**: connection errors, timeouts, HTTP 429 and 5xx. Any other 4xx is not retried and becomes a generic `RejectionKind.HTTP_ERROR` with the status in the message. Any LLM answer is final, including an unparseable one. **Concurrency is configurable**, with defaults of 5 requests for a cloud model and 2 for the local one. | The gate already returns `Rejected` as a value (decision 33), so the report can count every failure the same way. A network failure may succeed on a second try, but the same prompt is likely to get the same kind of answer, and a bad key or bad request fails the same way every time. A local GPU serves 1–2 requests at once; cloud APIs allow more within their rate limits. |
 | 35 | 2026-11-16 | **`httpx` is the evaluator's HTTP client**, used directly against the OpenAI-compatible chat-completions endpoint, with no provider SDK. | The evaluator is async, and the stdlib `urllib` blocks the event loop, so it would need a thread per request. One plain client works for Gemini, DeepSeek and the local Ollama server alike (decision 32), and the evaluator keeps control of timeouts and retries (decision 34). |
 | 36 | 2026-11-24, revised 2026-11-25 | **`run` also writes `<note>.lines.json`: every line of the unfiltered note**, with a permanent line number, spread, text, score and status (`kept` or `filtered`, by what and which rule). Filtering marks a line and never drops it; the note shows the kept lines. A hyphen-stitched line takes the lowest score of the lines it joins. If the note was edited, the file is stale and is left alone. **Kept-line triage (M3-1)** selects lines with score < 40 or letter share < 0.6. The LLM judges each one `noise`, `keep` or `review`, with 2 lines of context on each side. Known noise from `removed.json` is mixed in as decoys, only from filter rules with no known hit on real text (2026-11-27, KT-1: rule 4 removed real table-of-contents entries). Pass: recall up from 47.1% on spreads 5, 16, 41, no real line judged `noise`, and no decoy judged `keep`. | Deleting lines shifted the numbers and could lose a score. Permanent numbers let every later step refer to the same line, and a removal can be undone. The note keeps no scores, and re-running OCR inside triage would repeat ~6 minutes of work. On the gold spreads this rule selects 16 of the 18 noise lines the filter missed, plus about 1 real line in 8. Context makes a real line with one misread word easy to recognize. |
+| 37 | 2026-11-30 | **`ocr-pipeline audit` runs the kept-line triage as a LangGraph graph.** `select` cuts the batches; one `Send` task per batch judges it (5 at once); a conditional edge `route` sends the run to `apply` (any `noise`), `review` (any `review`), both, or straight to `report`. Every `noise` verdict is applied automatically for now (revisit in M3-3); `review` lines are listed; a batch the gate rejects is listed and skipped. State is checkpointed after every step in `data/work/audit.sqlite`; the printed run id is the `thread_id`, and `--resume <id>` continues a run. `--from-run <report>` replays a saved `llm-eval --kept` run with no LLM call. | A run that stops resumes without paying for finished batches again (a failed batch task re-runs alone), and M3-3's human step (`interrupt`) needs the same checkpoints. `--from-run` makes the acceptance check free and exact. The state holds the paths and the small data; `lines.json` stays on disk. |
+| 38 | 2026-11-30 | **`audit` writes separate files and never edits its input**: `<note>.audited.md`, `.audited.lines.json`, `.audited.removed.json`, plus `.audited.run.json` (run id, model, the reason for each applied line, the path of the full report). An LLM removal is recorded with `by="llm"` and `rule=None`; the `lines.json` schema doesn't change. Decoys are never applied. | Non-destructive (decision 36, K-j): the input note, `lines.json` and `removed.json` stay byte-identical, so `eval` can score the note before and after, and any wrong removal can be undone. |
 
 ---
 
