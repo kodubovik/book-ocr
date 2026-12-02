@@ -90,13 +90,17 @@ def score_spread(
     wrongly: list[str] = labels.get("wrongly_removed", [])
     blocks: list[dict[str, str]] = labels.get("blocks", [])
     output_lines = {line.strip() for line in output.splitlines()}
+    # a labelled missed-noise line that a later step removed (`audit`, M3-2)
+    # is in the removal record now: it counts there, not as missed
+    still_missed = [line for line in missed if line.strip() in output_lines]
+    removed_lines = {line.strip() for line in removed}
     # anchors may point into the gold, or into the output for removed blocks
     either = (" ".join(output.split()), " ".join(gold.split()))
     warnings = (
         [
-            f"missed_noise line not in the note: {line!r}"
+            f"missed_noise line not in the note or the removal record: {line!r}"
             for line in missed
-            if line.strip() not in output_lines
+            if line.strip() not in output_lines and line.strip() not in removed_lines
         ]
         + [
             f"wrongly_removed line not in the removal record: {line!r}"
@@ -117,7 +121,7 @@ def score_spread(
         words=word_errors(output, gold),
         removed=len(removed),
         wrongly_removed=len(wrongly),
-        missed_noise=len(missed),
+        missed_noise=len(still_missed),
         warnings=tuple(warnings),
     )
 

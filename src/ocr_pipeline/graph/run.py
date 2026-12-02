@@ -1,0 +1,228 @@
+"""Start or resume one `audit` run: settings, the judge (a model or a saved
+report), the context, and the graph call."""
+
+import asyncio
+import json
+import secrets
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+from langchain_core.runnables import RunnableConfig
+from pydantic import TypeAdapter
+
+from ocr_pipeline.graph.build import (
+    compile_graph,
+    load_settings,
+    open_checkpoints,
+    save_settings,
+)
+from ocr_pipeline.graph.nodes import AuditContext, Judge, batch_id
+from ocr_pipeline.graph.state import State
+from ocr_pipeline.llm.client import UsageLog, api_key, make_call, providers
+from ocr_pipeline.llm.evaluator import evaluate_batch
+from ocr_pipeline.llm.kept import KeptBatch, build_kept_messages
+from ocr_pipeline.llm.models import (
+    Accepted,
+    GateResult,
+    KeptAnswer,
+    KeptVerdict,
+    Rejected,
+    RejectionKind,
+)
+from ocr_pipeline.llm.suspect import SuspectLine
+
+_VERDICT = TypeAdapter[KeptVerdict](KeptVerdict)
+
+
+def new_run_id() -> str:
+    """`20261130-153012-a1b2c3`: sortable, and unique enough for one user."""
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+
+
+def suspect_from_dict(d: dict[str, Any]) -> SuspectLine:
+    """A `SuspectLine` from a saved report's `asdict` form."""
+    return SuspectLine(
+        d["spread"],
+        d["line"],
+        d["text"],
+        tuple(d["before"]),
+        tuple(d["after"]),
+        d["score"],
+        d.get("decoy", False),
+    )
+
+
+def result_from_dict(d: dict[str, Any]) -> GateResult:
+    """A gate result from a saved report's batch record."""
+    if d["status"] == "accepted":
+        return Accepted(tuple(_VERDICT.validate_python(v) for v in d["verdicts"]))
+    return Rejected(RejectionKind(d["kind"]), d["message"], d["raw"])
+
+
+def load_saved_run(path: Path) -> tuple[list[KeptBatch], dict[Any, GateResult]]:
+    """The batches of an `llm-eval --kept` report, and its result per batch."""
+    report = json.loads(path.read_text())
+    if not report["settings"].get("kept"):
+        raise ValueError(f"{path.name} is not a kept-line report (llm-eval --kept)")
+    batches: list[KeptBatch] = []
+    results: dict[Any, GateResult] = {}
+    for b in report["batches"]:
+        batch = [suspect_from_dict(d) for d in b["lines"]]
+        batches.append(batch)
+        results[batch_id(line.key for line in batch)] = result_from_dict(b)
+    return batches, results
+
+
+def replay_judge(results: dict[Any, GateResult]) -> Judge:
+    """A judge that answers from a saved run: no call is made."""
+
+    async def judge(batch: KeptBatch) -> GateResult:
+        return results[batch_id(line.key for line in batch)]
+
+    return judge
+
+
+@asynccontextmanager
+async def model_judge(
+    settings: dict[str, Any], usage: UsageLog
+) -> AsyncIterator[Judge]:
+    """A judge that sends the batch to the provider, through the gate, with
+    M2-8's retries. Raises KeyError when the API key is missing."""
+    provider = providers()[settings["provider"]]
+    key = api_key(provider)
+    sem = asyncio.Semaphore(settings["concurrency"])
+    # no httpx timeout: the evaluator's asyncio.timeout is the one that counts
+    async with httpx.AsyncClient(timeout=None) as client:
+        call = make_call(
+            client,
+            provider.url,
+            settings["model"],
+            key,
+            messages=build_kept_messages,
+            usage=usage,
+        )
+
+        async def judge(batch: KeptBatch) -> GateResult:
+            return await evaluate_batch(
+                batch,
+                call,
+                sem,
+                timeout_s=settings["timeout_s"],
+                answer=KeptAnswer,
+            )
+
+        yield judge
+
+
+def run_settings(
+    note: Path,
+    *,
+    provider: str | None,
+    model: str | None,
+    concurrency: int | None,
+    timeout_s: float | None,
+    batch_size: int,
+    decoys_per_batch: int,
+    seed: int,
+    limit: int | None,
+    gold_dir: Path,
+    out_dir: Path,
+    from_run: Path | None,
+) -> dict[str, Any]:
+    """Everything a run needs to be started again with `--resume`, as JSON."""
+    if from_run is not None:
+        saved = json.loads(from_run.read_text())["settings"]
+        provider, model = saved["provider"], saved["model"]
+    elif provider is not None:
+        p = providers()[provider]
+        model = model or p.model
+        concurrency = concurrency or p.concurrency
+        timeout_s = timeout_s or p.timeout_s
+    return {
+        "note": str(note),
+        "provider": provider,
+        "model": model,
+        "concurrency": concurrency or 5,
+        "timeout_s": timeout_s,
+        "batch_size": batch_size,
+        "decoys_per_batch": decoys_per_batch,
+        "seed": seed,
+        "limit": limit,
+        "gold_dir": str(gold_dir),
+        "out_dir": str(out_dir),
+        "from_run": str(from_run) if from_run else None,
+    }
+
+
+async def audit(
+    checkpoints: Path,
+    *,
+    settings: dict[str, Any] | None = None,
+    resume: str | None = None,
+    judge: Judge | None = None,
+    out: Callable[[str], None] = print,
+) -> str:
+    """Start a run with `settings`, or continue run `resume`. Returns the run
+    id. `judge` replaces the model (tests)."""
+    async with open_checkpoints(checkpoints) as saver:
+        if resume is not None:
+            run_id = resume
+            settings = await load_settings(saver, run_id)
+        else:
+            assert settings is not None
+            run_id = new_run_id()
+            await save_settings(saver, run_id, settings)
+        app = compile_graph(saver)
+        config: RunnableConfig = {
+            "configurable": {"thread_id": run_id},
+            "max_concurrency": settings["concurrency"],
+        }
+        if resume is not None and not (await app.aget_state(config)).next:
+            out(f"run {run_id} has already finished")
+            return run_id
+        usage = UsageLog()
+        saved_batches = None
+        source = Path(settings["from_run"]) if settings["from_run"] else None
+        async with _judge(settings, judge, usage) as (judge_fn, replay):
+            if replay is not None:
+                saved_batches, judge_fn = replay
+            ctx = AuditContext(
+                judge=judge_fn,
+                run_id=run_id,
+                settings=settings,
+                saved_batches=saved_batches,
+                report_path=None
+                if source
+                else Path(settings["out_dir"])
+                / f"{run_id}-audit-{settings['provider']}-{settings['model']}.json",
+                source_report=source,
+                usage=None if source or judge else usage,
+                out=out,
+            )
+            out(f"audit run {run_id}" + (" (resumed)" if resume else ""))
+            # the State's other keys are written by the nodes
+            start = (
+                None if resume else cast(State, {"input_path": Path(settings["note"])})
+            )
+            await app.ainvoke(start, config, context=ctx)
+    return run_id
+
+
+@asynccontextmanager
+async def _judge(
+    settings: dict[str, Any], judge: Judge | None, usage: UsageLog
+) -> AsyncIterator[tuple[Judge, tuple[list[KeptBatch], Judge] | None]]:
+    """The judge for this run, plus the saved batches when replaying."""
+    if settings["from_run"]:
+        batches, results = load_saved_run(Path(settings["from_run"]))
+        fn = judge or replay_judge(results)
+        yield fn, (batches, fn)
+    elif judge is not None:
+        yield judge, None
+    else:
+        async with model_judge(settings, usage) as fn:
+            yield fn, None

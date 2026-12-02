@@ -117,6 +117,16 @@ def test_precision_and_recall_come_from_the_labels() -> None:
     assert s.warnings == ()
 
 
+def test_a_missed_noise_line_removed_later_counts_as_caught() -> None:
+    """`audit` (M3-2) removes labelled missed noise: it's in the removal
+    record now, so it's caught, not missed, and not a warning."""
+    s = score_spread(1, "a", "a", {"missed_noise": ["JUNK", "MORE"]}, ["'", "JUNK"])
+    # MORE is in neither the note nor the record: still warned about
+    assert (s.removed, s.missed_noise) == (2, 0)
+    assert s.recall == 1.0
+    assert len(s.warnings) == 1 and "'MORE'" in s.warnings[0]
+
+
 def test_no_removals_and_no_noise_gives_no_ratios() -> None:
     s = score_spread(1, "a", "a", {}, [])
     assert (s.precision, s.recall) == (None, None)

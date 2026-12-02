@@ -20,6 +20,8 @@ Other modes:
   ocr-pipeline llm-eval note.md --provider deepseek --limit 2
   ocr-pipeline llm-eval note.md --provider deepseek --kept
                                           # a model judges the removed lines
+  ocr-pipeline audit note.md --provider deepseek   # judge kept lines, apply
+  ocr-pipeline audit --resume <run id>
 """
 
 import argparse
@@ -46,12 +48,14 @@ from ocr_pipeline.assemble import (
     write_removal_record,
 )
 from ocr_pipeline.config import (
+    AuditConfig,
     EvalConfig,
     FilterOnlyConfig,
     LlmEvalConfig,
     PipelineConfig,
 )
 from ocr_pipeline.evaluate import evaluate, format_report
+from ocr_pipeline.graph.run import audit, run_settings
 from ocr_pipeline.llm.client import Messages, UsageLog, api_key, make_call, providers
 from ocr_pipeline.llm.evaluator import AnswerModel, evaluate_all
 from ocr_pipeline.llm.kept import (
@@ -96,6 +100,8 @@ def main() -> None:
         _eval_pipeline(_validate(ap, EvalConfig, data))
     elif args.command == "llm-eval":
         _llm_eval_pipeline(_validate(ap, LlmEvalConfig, data))
+    elif args.command == "audit":
+        _audit_pipeline(_validate(ap, AuditConfig, data))
 
 
 def _prepare_args() -> argparse.ArgumentParser:
@@ -201,6 +207,34 @@ def _prepare_args() -> argparse.ArgumentParser:
     llm_eval.add_argument("--gold-dir", help="gold labels (default: data/gold)")
     llm_eval.add_argument(
         "--out-dir", help="where the report goes (default: data/work/llm_runs)"
+    )
+
+    audit_cmd = sub.add_parser(
+        "audit",
+        help="judge the note's suspicious kept lines and apply the `noise`"
+        " verdicts to new <note>.audited.* files (M3-2)",
+    )
+    audit_cmd.add_argument("note", nargs="?", help="note written by `run`")
+    audit_cmd.add_argument("--provider", choices=["gemini", "deepseek", "local"])
+    audit_cmd.add_argument("--model", help="override the provider's default model")
+    audit_cmd.add_argument("--concurrency", type=int, help="batches at once")
+    audit_cmd.add_argument(
+        "--timeout", dest="timeout_s", type=float, help="seconds per attempt"
+    )
+    audit_cmd.add_argument("--batch-size", type=int, help="suspect lines per batch")
+    audit_cmd.add_argument("--decoys-per-batch", type=int, help="default: 3")
+    audit_cmd.add_argument("--seed", type=int, help="batching and decoy seed")
+    audit_cmd.add_argument("--limit", type=int, help="only the first N batches")
+    audit_cmd.add_argument("--gold-dir", help="gold labels (default: data/gold)")
+    audit_cmd.add_argument(
+        "--out-dir", help="where the LLM report goes (default: data/work/llm_runs)"
+    )
+    audit_cmd.add_argument(
+        "--from-run", help="replay an `llm-eval --kept` report: no model call"
+    )
+    audit_cmd.add_argument("--resume", metavar="RUN_ID", help="continue a run")
+    audit_cmd.add_argument(
+        "--checkpoints", help="SQLite file (default: data/work/audit.sqlite)"
     )
     return ap
 
@@ -359,6 +393,34 @@ def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
     print(summary)
     print(format_usage(report["usage"]))
     print(f"report: {path}")
+
+
+def _audit_pipeline(config: AuditConfig) -> None:
+    settings = None
+    if config.resume is None:
+        assert config.note is not None
+        settings = run_settings(
+            config.note,
+            provider=config.provider,
+            model=config.model,
+            concurrency=config.concurrency,
+            timeout_s=config.timeout_s,
+            batch_size=config.batch_size,
+            decoys_per_batch=config.decoys_per_batch,
+            seed=config.seed,
+            limit=config.limit,
+            gold_dir=config.gold_dir,
+            out_dir=config.out_dir,
+            from_run=config.from_run,
+        )
+    try:
+        asyncio.run(audit(config.checkpoints, settings=settings, resume=config.resume))
+    except KeyError as e:
+        sys.exit(f"{e.args[0]}. See 'LLM API keys' in review.md.")
+    except FileNotFoundError as e:
+        sys.exit(f"{e.filename}: not found; run `ocr-pipeline run` first")
+    except (StaleLines, ValueError) as e:
+        sys.exit(str(e))
 
 
 def _validate(

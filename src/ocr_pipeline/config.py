@@ -145,3 +145,41 @@ class LlmEvalConfig(BaseModel):
         if not v.is_file():
             raise ValueError(f"note ({v}) does not exist")
         return v
+
+
+class AuditConfig(BaseModel):
+    """`ocr-pipeline audit` (M3-2): start a run on `note` with a provider or a
+    saved report (`from_run`), or continue run `resume`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    note: ResolvedPath | None = None
+    provider: Literal["gemini", "deepseek", "local"] | None = None
+    model: str | None = None
+    concurrency: int | None = Field(default=None, ge=1)
+    timeout_s: float | None = Field(default=None, gt=0)
+    batch_size: int = Field(default=20, ge=1)
+    decoys_per_batch: int = Field(default=3, ge=0)
+    seed: int = 0
+    limit: int | None = Field(default=None, ge=1)
+    gold_dir: ResolvedPath = Path("data/gold")
+    out_dir: ResolvedPath = Path("data/work/llm_runs")
+    from_run: ResolvedPath | None = None
+    resume: str | None = None
+    checkpoints: ResolvedPath = Path("data/work/audit.sqlite")
+
+    @model_validator(mode="after")
+    def one_way_to_start(self) -> Self:
+        if self.resume is not None:
+            if self.note is not None or self.from_run is not None:
+                raise ValueError("--resume takes no note and no --from-run")
+            return self
+        if self.note is None:
+            raise ValueError("give a note, or --resume <run id>")
+        if not self.note.is_file():
+            raise ValueError(f"note ({self.note}) does not exist")
+        if (self.provider is None) == (self.from_run is None):
+            raise ValueError("give either --provider or --from-run")
+        if self.from_run is not None and not self.from_run.is_file():
+            raise ValueError(f"report ({self.from_run}) does not exist")
+        return self
