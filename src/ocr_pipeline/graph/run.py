@@ -8,10 +8,11 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import httpx
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
 from pydantic import TypeAdapter
 
 from ocr_pipeline.graph.build import (
@@ -20,8 +21,8 @@ from ocr_pipeline.graph.build import (
     open_checkpoints,
     save_settings,
 )
-from ocr_pipeline.graph.nodes import AuditContext, Judge, batch_id
-from ocr_pipeline.graph.state import State
+from ocr_pipeline.graph.nodes import AuditContext, Judge, Question, batch_id
+from ocr_pipeline.graph.state import ReviewAnswer, State
 from ocr_pipeline.llm.client import UsageLog, api_key, make_call, providers
 from ocr_pipeline.llm.evaluator import evaluate_batch
 from ocr_pipeline.llm.kept import KeptBatch, build_kept_messages
@@ -36,6 +37,13 @@ from ocr_pipeline.llm.models import (
 from ocr_pipeline.llm.suspect import SuspectLine
 
 _VERDICT = TypeAdapter[KeptVerdict](KeptVerdict)
+
+# Answers one question; None means "stop here" (resume later with --resume)
+Ask = Callable[[Question], ReviewAnswer | None]
+# what may be typed: the whole word or its first letter
+TYPED: dict[str, ReviewAnswer] = {
+    k: a for a in get_args(ReviewAnswer) for k in (a, a[0])
+}
 
 
 def new_run_id() -> str:
@@ -158,16 +166,57 @@ def run_settings(
     }
 
 
+def format_question(q: Question) -> str:
+    """The line with 2 lines of context, its place, and the model's verdict
+    (H-b). No score: the person judges the text."""
+    rows = [f"[{q['number']}/{q['total']}] spread {q['spread']}, line {q['line']}"]
+    rows += [f"      {t}" for t in q["before"]]
+    rows.append(f"  >>  {q['text']}")
+    rows += [f"      {t}" for t in q["after"]]
+    rows.append(f"  model: {q['verdict']}: {q['reason']}")
+    return "\n".join(rows)
+
+
+def terminal_ask(
+    read: Callable[[str], str] = input, out: Callable[[str], None] = print
+) -> Ask:
+    """Ask in the terminal: r(emove) / k(eep) / f(ix); q, Ctrl-C or Ctrl-D
+    stops. Anything else is asked again, so only a `ReviewAnswer` reaches the
+    graph (a `Literal` isn't checked at run time)."""
+
+    def ask(q: Question) -> ReviewAnswer | None:
+        out("")
+        out(format_question(q))
+        while True:
+            try:
+                typed = read("  remove / keep / fix (r/k/f), q to stop: ")
+            except (EOFError, KeyboardInterrupt):
+                out("")
+                return None
+            word = typed.strip().lower()
+            if word in ("q", "quit"):
+                return None
+            answer = TYPED.get(word)
+            if answer is not None:
+                return answer
+            out(f"  not an answer: {typed!r}")
+
+    return ask
+
+
 async def audit(
     checkpoints: Path,
     *,
     settings: dict[str, Any] | None = None,
     resume: str | None = None,
     judge: Judge | None = None,
+    ask: Ask | None = None,
     out: Callable[[str], None] = print,
 ) -> str:
     """Start a run with `settings`, or continue run `resume`. Returns the run
-    id. `judge` replaces the model (tests)."""
+    id. `judge` replaces the model and `ask` the terminal (tests). A run that
+    stops at a question waits in the checkpoint for `--resume`."""
+    ask = ask or terminal_ask(out=out)
     async with open_checkpoints(checkpoints) as saver:
         if resume is not None:
             run_id = resume
@@ -204,11 +253,27 @@ async def audit(
                 out=out,
             )
             out(f"audit run {run_id}" + (" (resumed)" if resume else ""))
-            # the State's other keys are written by the nodes
-            start = (
-                None if resume else cast(State, {"input_path": Path(settings["note"])})
-            )
-            await app.ainvoke(start, config, context=ctx)
+            pending = []
+            if resume is None:
+                # the State's other keys are written by the nodes
+                start = cast(State, {"input_path": Path(settings["note"])})
+                result = await app.ainvoke(start, config, context=ctx)
+                pending = result.get("__interrupt__", [])
+            else:
+                # Waiting at a question: ask it again. Invoking with None
+                # there would answer it with the last answer given (checked
+                # 2026-12-07), so only a run stopped elsewhere is re-invoked.
+                pending = list((await app.aget_state(config)).interrupts)
+                if not pending:
+                    result = await app.ainvoke(None, config, context=ctx)
+                    pending = result.get("__interrupt__", [])
+            while pending:
+                answer = ask(pending[0].value)
+                if answer is None:
+                    out(f"stopped; continue with: ocr-pipeline audit --resume {run_id}")
+                    return run_id
+                result = await app.ainvoke(Command(resume=answer), config, context=ctx)
+                pending = result.get("__interrupt__", [])
     return run_id
 
 

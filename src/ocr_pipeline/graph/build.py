@@ -1,4 +1,4 @@
-"""Wire the nodes into the M3-2 graph, and open the SQLite checkpointer."""
+"""Wire the nodes into the audit graph (M3-3), and open the SQLite checkpointer."""
 
 import json
 from collections.abc import AsyncIterator
@@ -35,15 +35,15 @@ def build_graph() -> StateGraph[State, AuditContext, State, State]:
     # its input is one Send's BatchTask, not the State; LangGraph's overloads
     # don't accept a TypedDict input other than the State's under mypy
     g.add_node("evaluate", nodes.evaluate, input_schema=nodes.BatchTask)  # type: ignore[call-overload]
-    g.add_node("route", nodes.route)  # returns Command(goto=...): no edges out
-    g.add_node("apply", nodes.apply)
+    # route and review return Command(goto=...): no edges out
+    g.add_node("route", nodes.route)
     g.add_node("review", nodes.review)
+    g.add_node("apply", nodes.apply)
     g.add_node("report", nodes.report)
     g.add_edge(START, "select")
     g.add_conditional_edges("select", nodes.fan_out, ["evaluate"])
     g.add_edge("evaluate", "route")  # once, after every batch task
     g.add_edge("apply", "report")
-    g.add_edge("review", "report")
     g.add_edge("report", END)
     return g
 

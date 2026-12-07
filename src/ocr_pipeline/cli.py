@@ -20,8 +20,8 @@ Other modes:
   ocr-pipeline llm-eval note.md --provider deepseek --limit 2
   ocr-pipeline llm-eval note.md --provider deepseek --kept
                                           # a model judges the removed lines
-  ocr-pipeline audit note.md --provider deepseek   # judge kept lines, apply
-  ocr-pipeline audit --resume <run id>
+  ocr-pipeline audit note.md --provider deepseek   # judge kept lines, ask, apply
+  ocr-pipeline audit --resume <run id>             # ask the remaining lines
 """
 
 import argparse
@@ -211,8 +211,9 @@ def _prepare_args() -> argparse.ArgumentParser:
 
     audit_cmd = sub.add_parser(
         "audit",
-        help="judge the note's suspicious kept lines and apply the `noise`"
-        " verdicts to new <note>.audited.* files (M3-2)",
+        help="judge the note's suspicious kept lines, ask a person about each"
+        " `noise` and `review` line, and remove the ones answered `remove` in"
+        " new <note>.audited.* files (M3-3)",
     )
     audit_cmd.add_argument("note", nargs="?", help="note written by `run`")
     audit_cmd.add_argument("--provider", choices=["gemini", "deepseek", "local"])
@@ -232,7 +233,9 @@ def _prepare_args() -> argparse.ArgumentParser:
     audit_cmd.add_argument(
         "--from-run", help="replay an `llm-eval --kept` report: no model call"
     )
-    audit_cmd.add_argument("--resume", metavar="RUN_ID", help="continue a run")
+    audit_cmd.add_argument(
+        "--resume", metavar="RUN_ID", help="continue a run (asks the next question)"
+    )
     audit_cmd.add_argument(
         "--checkpoints", help="SQLite file (default: data/work/audit.sqlite)"
     )
