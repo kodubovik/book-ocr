@@ -93,6 +93,42 @@ The note is the 2026-10-15 run of the whole book (tesseract `eng`, 300 DPI,
 with the same text to add `lines.json`. Each new row is added on top and is
 never edited, so the table shows the history.
 
+### 2026-12-07: human review of the kept-line verdicts (M3-3)
+
+Does a person on every removal keep the M3-1 recall while stopping the real
+text loss outside gold? `ocr-pipeline audit --from-run` replays the
+2026-11-26 verdicts (no model call), and a person answers each real line the
+model judged `noise` or `review` (decoys never asked): `remove`, `keep` or
+`fix` (real text with OCR damage, kept and listed). Only `remove` lines are
+taken out, into `package.audited.*`; the input files stay unchanged.
+
+| Measure | Result |
+| ------- | ------ |
+| Lines asked (model: `noise` 68, `review` 0) | 68 |
+| Answers | `remove` 64, `keep` 2, `fix` 2 |
+| Removed, recorded `by="human"` | 64, exactly the lines answered `remove` |
+| Recall on the gold spreads (5, 16, 41) | **94.1%** (same as M3-1) |
+| Precision on the gold spreads | **100%** |
+| CER / WER on the gold spreads | 1.3% / 5.4% (note before audit: 3.8% / 10.4%) |
+
+What it says:
+
+- **On the gold spreads the person agreed with the model on every line**, so
+  the numbers equal the automatic removal of M3-2.
+- **Outside gold the person overruled the model 4 times.** Kept as `fix`: the
+  heading `k POST SCRIPTUM` (spread 43) and the prose line
+  `f Self-reproduction. …` (spread 65). Kept: two printer's codes on the
+  imprint page (spread 2, `2404187—100 ts`, `3489-150 ts`). `' MY BOOK TITLE`
+  (spread 44), listed as real text on 2026-11-26, was answered `remove`.
+- **These answers are labels.** They are the first measure of how often the
+  model's `noise` is wrong outside gold (4 of 68 overruled here), and the
+  input for calibrating `review` later (V2).
+
+**Limits:** one reader, one pass, 68 lines; the gold result can't move,
+because the person agreed with the model there. Precision on the gold spreads
+only counts labelled lines (AU-3): a real line removed elsewhere shows in the
+run file, not in this table.
+
 ### 2026-11-26: kept-line triage (M3-1)
 
 Can a model find the noise the filter kept, without calling real text noise?
