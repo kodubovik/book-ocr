@@ -1,12 +1,14 @@
-"""The graph's nodes, against the node table in review.md (M3-2 brief, item 3)
+"""The graph's nodes, against the node table in review.md (M3-3 brief, item 3)
 and the State type in `state.py`.
 
-select ─► (one Send per batch) evaluate ─► route ─┬─► apply ──┬─► report
-                                                  ├─► review ─┤
-                                                  └───────────┘
+select ─► (one Send per batch) evaluate ─► route ─┬─► review ─┬─► apply ─► report
+                                                  │           └──────────►│
+                                                  └──────────────────────►│
 `route` is a node, not a conditional edge (AU-1): the plain edge
 `evaluate → route` runs it once, after every batch task. A conditional edge
 on `evaluate` would run once per task, with that task's result only.
+`review` asks a person about each line (`interrupt`, H-d) and goes on to
+`apply` only when some answer is `remove`; `report` writes the run file.
 """
 
 import json
@@ -14,19 +16,20 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, get_args
 
 from langgraph.runtime import Runtime
-from langgraph.types import Command, Send
+from langgraph.types import Command, Send, interrupt
 
 from ocr_pipeline.assemble import (
     LineRecord,
+    lines_path,
     read_lines,
     record_path,
     render,
     write_lines,
 )
-from ocr_pipeline.graph.state import State
+from ocr_pipeline.graph.state import Key, ReviewAnswer, State
 from ocr_pipeline.llm.client import UsageLog
 from ocr_pipeline.llm.kept import (
     KeptBatch,
@@ -41,10 +44,11 @@ from ocr_pipeline.llm.models import Accepted, GateResult, Rejected
 from ocr_pipeline.llm.report import format_usage
 from ocr_pipeline.llm.suspect import SuspectLine
 
-Key = tuple[int, int]
 BatchId = tuple[Key, ...]
 Judge = Callable[[KeptBatch], Awaitable[GateResult]]
-Next = Literal["apply", "review", "report"]  # where `route` may send the run
+AfterRoute = Literal["review", "report"]  # where `route` may send the run
+AfterReview = Literal["apply", "report"]  # where `review` may send it
+ASKED = ("noise", "review")  # the model's verdicts a person decides (H-a)
 
 
 @dataclass
@@ -102,12 +106,31 @@ def audited_path(note: Path) -> Path:
     return note.with_name(f"{note.stem}.audited{note.suffix}")
 
 
+class Question(TypedDict):
+    """What the person sees for one line (H-b): the `interrupt` payload."""
+
+    number: int  # 1-based, of `total`
+    total: int
+    spread: int
+    line: int
+    text: str
+    before: list[str]
+    after: list[str]
+    verdict: str  # the model's
+    reason: str
+
+
 def run_file_path(note: Path) -> Path:
     """`out/package.md` -> `out/package.audited.run.json`."""
     return note.with_name(f"{note.stem}.audited.run.json")
 
 
-# --- G-c: the verdicts, read the same way by route, apply and review ---
+def line_keys(batch: KeptBatch) -> list[Key]:
+    """A batch's id as stored with its result (AU-6: computed, not stored)."""
+    return [line.key for line in batch]
+
+
+# --- the verdicts, read the same way by route, review and report ---
 
 
 def verdict_names(results: list[tuple[list[Key], GateResult]]) -> set[str]:
@@ -121,23 +144,46 @@ def verdict_names(results: list[tuple[list[Key], GateResult]]) -> set[str]:
     }
 
 
-def judged(
-    state: State, verdict: Literal["noise", "review"]
-) -> list[tuple[SuspectLine, str]]:
-    """The real (non-decoy) lines with this verdict, and the model's reason,
-    in note order."""
-    results = {batch_id(keys): result for keys, result in state["results"]}
-    out: list[tuple[SuspectLine, str]] = []
-    for keys, batch in state["batches"]:
-        result = results.get(batch_id(keys))
-        if not isinstance(result, Accepted):
-            continue
-        answers = {(v.spread_number, v.line_number): v for v in result.verdicts}
+def verdicts_by_key(
+    results: list[tuple[list[Key], GateResult]],
+) -> dict[Key, tuple[str, str]]:
+    """The model's verdict and reason per line, from the accepted results."""
+    return {
+        (v.spread_number, v.line_number): (v.verdict, getattr(v, "reason", ""))
+        for _, result in results
+        if isinstance(result, Accepted)
+        for v in result.verdicts
+    }
+
+
+def to_ask(state: State) -> list[tuple[SuspectLine, str, str]]:
+    """The real (non-decoy) lines the model judged `noise` or `review`, with
+    the verdict and the reason, in note order. Built from the State only, so
+    it comes out the same each time `review` re-runs on resume."""
+    verdicts = verdicts_by_key(state["results"])
+    out = []
+    for batch in state["batches"]:
         for line in batch:
-            v = answers.get(line.key)
-            if v is not None and v.verdict == verdict and not line.decoy:
-                out.append((line, getattr(v, "reason", "")))
-    return sorted(out, key=lambda pair: pair[0].line)
+            found = verdicts.get(line.key)
+            if found is not None and found[0] in ASKED and not line.decoy:
+                out.append((line, *found))
+    return sorted(out, key=lambda row: row[0].line)
+
+
+def question(
+    line: SuspectLine, verdict: str, reason: str, n: int, total: int
+) -> Question:
+    return Question(
+        number=n,
+        total=total,
+        spread=line.spread,
+        line=line.line,
+        text=line.text,
+        before=list(line.before),
+        after=list(line.after),
+        verdict=verdict,
+        reason=reason,
+    )
 
 
 # --- nodes ---
@@ -157,15 +203,15 @@ def select(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
             decoys_per_batch=ctx.decoys_per_batch,
             seed=ctx.seed,
         )[: ctx.limit]
-    return {"batches": [([line.key for line in b], b) for b in batches]}
+    return {"batches": batches}
 
 
 def fan_out(state: State) -> list[Send]:
     """One `evaluate` task per batch (G-a); LangGraph runs them in parallel,
     capped by the run's `max_concurrency`."""
     return [
-        Send("evaluate", BatchTask(keys=keys, batch=batch))
-        for keys, batch in state["batches"]
+        Send("evaluate", BatchTask(keys=line_keys(batch), batch=batch))
+        for batch in state["batches"]
     ]
 
 
@@ -177,48 +223,50 @@ async def evaluate(
     return {"results": [(task["keys"], result)]}
 
 
-def route(state: State) -> Command[Next]:
-    """G-c: `noise` → apply, `review` → review, both, or straight to report.
-    Writes nothing. The `Literal` tells LangGraph (and the drawn graph) where
-    the run may go."""
+def route(state: State) -> Command[AfterRoute]:
+    """Any `noise` or `review` verdict → `review` (a person decides, H-a);
+    otherwise straight to `report`. Writes nothing. The `Literal` tells
+    LangGraph (and the drawn graph) where the run may go. Route can't see
+    decoys, so `review` may find nothing to ask."""
     names = verdict_names(state["results"])
-    steps: tuple[tuple[Next, str], ...] = (("apply", "noise"), ("review", "review"))
-    nxt = [node for node, verdict in steps if verdict in names]
-    return Command(goto=nxt or ["report"])
+    return Command(goto="review" if names & set(ASKED) else "report")
 
 
-def apply(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
-    """G-d: write `<note>.audited.*` with every real `noise` line removed
-    (`by="llm"`, `rule=None`). The input files are only read. The output
-    paths follow from the note, so only `removed` goes to the State."""
-    ctx = runtime.context
+def review(state: State) -> Command[AfterReview]:
+    """Ask the person about each line, one `interrupt` per line (H-d). On
+    resume the node runs again from here: answered questions return their
+    saved answer, the first unanswered one is asked. Nothing before the
+    questions writes a file or calls a model."""
+    rows = to_ask(state)
+    reviewed: list[tuple[SuspectLine, ReviewAnswer]] = []
+    for n, (line, verdict, reason) in enumerate(rows, 1):
+        answer = interrupt(question(line, verdict, reason, n, len(rows)))
+        if answer not in get_args(ReviewAnswer):
+            raise ValueError(
+                f"not an answer: {answer!r} (one of {get_args(ReviewAnswer)})"
+            )
+        reviewed.append((line, answer))
+    goto: AfterReview = "apply" if any(a == "remove" for _, a in reviewed) else "report"
+    return Command(update={"reviewed": reviewed}, goto=goto)
+
+
+def apply(state: State) -> dict[str, Any]:
+    """Write `<note>.audited.*` with the lines answered `remove` removed
+    (`by="human"`, `rule=None`, H-f). Runs only when there is one. The input
+    files are only read; the output paths follow from the note."""
     note = state["input_path"]
-    removed = judged(state, "noise")
-    records = read_lines(note)
-    records = mark_llm_removed(records, [line for line, _ in removed])
-    output = audited_path(note)
-    write_audited(note, output, records, removed)
-    audit = run_file_path(note)
-    report = ctx.report_path or ctx.source_report
-    run = {
-        "run_id": ctx.run_id,
-        "date": datetime.now().isoformat(timespec="seconds"),
-        "settings": ctx.settings,
-        "report": str(report) if report else None,
-        "applied": [
-            {"spread": line.spread, "line": line.line, "text": line.text, "reason": r}
-            for line, r in removed
-        ],
-    }
-    audit.write_text(json.dumps(run, indent=1, ensure_ascii=False) + "\n")
+    removed = [line for line, answer in state["reviewed"] if answer == "remove"]
+    records = mark_removed(read_lines(note), removed, by="human")
+    write_audited(note, audited_path(note), records, removed, by="human")
     return {"removed": removed}
 
 
-def mark_llm_removed(
-    records: list[LineRecord], lines: list[SuspectLine]
+def mark_removed(
+    records: list[LineRecord], lines: list[SuspectLine], *, by: str
 ) -> list[LineRecord]:
-    """Mark these kept lines as filtered by the LLM. A line that isn't kept
-    with the same text means the batches don't belong to this note."""
+    """Mark these kept lines as filtered `by` whoever decided. A line that
+    isn't kept with the same text means the batches don't belong to this
+    note."""
     by_line = {line.line: line for line in lines}
     out: list[LineRecord] = []
     for r in records:
@@ -229,7 +277,7 @@ def mark_llm_removed(
                     f"line {r['line']} ({line.text!r}) is not a kept line of the"
                     " note: the batches don't match its .lines.json"
                 )
-            r = {**r, "status": "filtered", "by": "llm", "rule": None}
+            r = {**r, "status": "filtered", "by": by, "rule": None}
         out.append(r)
     if by_line:
         raise ValueError(f"lines not in the note: {sorted(by_line)}")
@@ -240,10 +288,12 @@ def write_audited(
     note: Path,
     output: Path,
     records: list[LineRecord],
-    removed: list[tuple[SuspectLine, str]],
+    removed: list[SuspectLine],
+    *,
+    by: str,
 ) -> None:
     """The audited note, its `.lines.json`, and its `.removed.json`: the
-    input's runs plus one `audit` run with the LLM's removals."""
+    input's runs plus one `audit` run with its removals."""
     output.write_text(render(records))
     write_lines(output, records)
     source = record_path(note)
@@ -257,11 +307,11 @@ def write_audited(
                     "spread": line.spread,
                     "line": line.line,
                     "text": line.text,
-                    "by": "llm",
+                    "by": by,
                     "rule": None,
                     "score": line.score,
                 }
-                for line, _ in removed
+                for line in removed
             ],
         }
     )
@@ -270,32 +320,40 @@ def write_audited(
     record_path(output).write_text(text)
 
 
-def review(state: State) -> dict[str, Any]:
-    """List the real lines judged `review`; M3-3 puts a person here."""
-    return {"reviewed": judged(state, "review")}
-
-
 def report(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
-    """Print M3-1's summary, what was applied and what waits for review; write
-    the full LLM report (not with --from-run, whose report already exists)."""
+    """Print M3-1's summary and the person's answers; write the run file on
+    every run (answers, the model's reasons, the `fix` list) and the full LLM
+    report (not with --from-run, whose report already exists)."""
     ctx = runtime.context
-    records = read_lines(state["input_path"])
-    batches = [batch for _, batch in state["batches"]]
+    note = state["input_path"]
+    records = read_lines(note)
+    batches = state["batches"]
     by_id = {batch_id(keys): result for keys, result in state["results"]}
-    results = [by_id[batch_id(keys)] for keys, _ in state["batches"]]
+    results = [by_id[batch_id(line_keys(b))] for b in batches]
     gold = load_gold(ctx.gold_dir)
     summary = summarise_kept(batches, results, records, gold)
     ctx.out(format_kept_summary(summary))
-    removed = state.get("removed", [])
     reviewed = state.get("reviewed", [])
+    removed = state.get("removed", [])
+    counts = {a: sum(1 for _, x in reviewed if x == a) for a in get_args(ReviewAnswer)}
+    ctx.out(
+        f"answered  {len(reviewed)} lines: "
+        + " · ".join(f"{a} {n}" for a, n in counts.items())
+    )
     if "removed" in state:
-        output = audited_path(state["input_path"])
-        ctx.out(f"applied   {len(removed)} lines → {output}")
+        ctx.out(f"removed   {len(removed)} lines → {audited_path(note)}")
     else:
-        ctx.out("applied   nothing: no `noise` verdict, no audited files written")
-    ctx.out(f"review    {len(reviewed)} lines, listed only (M3-3 adds the person)")
-    for line, reason in reviewed:
-        ctx.out(f"            - s{line.spread} l{line.line} {line.text!r}: {reason}")
+        ctx.out(
+            "removed   nothing: no line answered `remove`, no audited files written"
+        )
+        stale = drop_stale_audited(note)
+        if stale:
+            ctx.out(f"          deleted {len(stale)} audited files of an earlier run")
+    for line, answer in reviewed:
+        if answer == "fix":
+            ctx.out(f"  fix     s{line.spread} l{line.line} {line.text!r}")
+    write_run_file(note, ctx, state["results"], reviewed)
+    ctx.out(f"run file: {run_file_path(note)}")
     for keys, result in state["results"]:
         if isinstance(result, Rejected):
             s, n = batch_id(keys)[0]
@@ -313,3 +371,49 @@ def report(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
     elif ctx.source_report is not None:
         ctx.out(f"replayed: {ctx.source_report}")
     return {}
+
+
+def write_run_file(
+    note: Path,
+    ctx: AuditContext,
+    results: list[tuple[list[Key], GateResult]],
+    reviewed: list[tuple[SuspectLine, ReviewAnswer]],
+) -> None:
+    """`<note>.audited.run.json`: each answer next to the model's verdict and
+    reason (H-f), and the `fix` lines on their own for a later fix step."""
+    verdicts = verdicts_by_key(results)
+
+    def entry(line: SuspectLine, answer: ReviewAnswer) -> dict[str, Any]:
+        verdict, reason = verdicts.get(line.key, ("", ""))
+        return {
+            "spread": line.spread,
+            "line": line.line,
+            "text": line.text,
+            "verdict": verdict,
+            "reason": reason,
+            "answer": answer,
+        }
+
+    answers = [entry(line, answer) for line, answer in reviewed]
+    report = ctx.report_path or ctx.source_report
+    run = {
+        "run_id": ctx.run_id,
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "settings": ctx.settings,
+        "report": str(report) if report else None,
+        "answers": answers,
+        "fix": [a for a in answers if a["answer"] == "fix"],
+    }
+    text = json.dumps(run, indent=1, ensure_ascii=False) + "\n"
+    run_file_path(note).write_text(text)
+
+
+def drop_stale_audited(note: Path) -> list[Path]:
+    """Delete `<note>.audited.{md,lines.json,removed.json}` left by an earlier
+    run, so they can't sit next to this run's run file (AU-7). Called only
+    when `apply` didn't run. The input files are never touched."""
+    output = audited_path(note)
+    stale = [p for p in (output, lines_path(output), record_path(output)) if p.exists()]
+    for p in stale:
+        p.unlink()
+    return stale
