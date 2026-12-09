@@ -1,4 +1,5 @@
-"""Per-spread OCR: render a PDF page, split it into left/right book pages,
+"""Per-spread OCR: render a PDF page, split it into left/right book pages
+(or keep it whole when it holds one book page),
 run tesseract on each half and turn its TSV into lines."""
 
 import contextlib
@@ -70,8 +71,28 @@ def _tsv_to_ocr_lines(rows: Iterable[dict[str, str]]) -> tuple[OcrLine, ...]:
     )
 
 
+def shape_warning(
+    sizes: Sequence[tuple[float, float]], pages_per_scan: int
+) -> str | None:
+    """A warning when the PDF pages' shape disagrees with pages_per_scan:
+    landscape pages (wider than tall) suggest 2 book pages per scan,
+    portrait ones suggest 1. None when every page agrees."""
+    if pages_per_scan == 1:
+        odd, shape, guess = [s for s in sizes if s[0] > s[1]], "landscape", 2
+    else:
+        odd, shape, guess = [s for s in sizes if s[0] <= s[1]], "portrait", 1
+    if not odd:
+        return None
+    return (
+        f"{len(odd)} of {len(sizes)} PDF pages are {shape}, but pages_per_scan"
+        f" = {pages_per_scan}; if each scan holds {guess} book page"
+        f"{'s' if guess == 2 else ''}, set pages_per_scan = {guess}"
+    )
+
+
 def process_page(config: PipelineConfig, p: int) -> SpreadResult:
-    """Render PDF page p and OCR its left and right halves."""
+    """Render PDF page p and OCR it: whole as `left` (right empty) with
+    pages_per_scan = 1, else its left and right halves."""
     try:
         work = config.temp_work_dir
         prefix = work / f"page_{p:03d}"
@@ -90,6 +111,11 @@ def process_page(config: PipelineConfig, p: int) -> SpreadResult:
             "-singlefile",
         ]
         _pdf_to_image([*render, config.pdf, prefix], full)
+        if config.pages_per_scan == 1:
+            lines = ocr_tsv(full, config.lang, config.psm)
+            with contextlib.suppress(OSError):
+                full.unlink()
+            return SpreadResult(page=p, left=lines, status=SpreadStatus.SUCCESS)
         w, h = page_size(full)
         half = w // 2
         # pdftoppm -x/-y/-W/-H crop from the TOP-LEFT of the rendered page, so

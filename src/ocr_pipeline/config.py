@@ -22,6 +22,9 @@ def _resolve_path(v: Path) -> Path:
 
 ResolvedPath = Annotated[Path, AfterValidator(_resolve_path)]
 OutFormat = Literal["md"]
+# book pages on one scanned PDF page: 1 (a single page) or 2 (a spread,
+# cut into exact left/right halves)
+PagesPerScan = Literal[1, 2]
 
 
 class BaseConfig(BaseModel):
@@ -47,6 +50,7 @@ class PipelineConfig(BaseConfig):
     source: str | None = None
     dpi: int = Field(default=300, ge=1)
     psm: int = Field(default=6, ge=0, le=13)
+    pages_per_scan: PagesPerScan = 1
     workers: int = Field(default=4, ge=1)
     no_header: bool = False
 

@@ -110,6 +110,7 @@ def test_book_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
         "[rules.caps_garble]\ncaps_ratio = 1.5\n",  # out of range
         "[rules.short_caps]\nenabled = 'yes'\n",  # not a bool
         "[rules.symbols\n",  # not TOML
+        "pages_per_scan = 3\n",  # only 1 or 2
     ],
 )
 def test_bad_book_file_fails_at_load_time(tmp_path: Path, text: str) -> None:
@@ -165,6 +166,15 @@ def test_run_takes_book_fields_and_flags_win(tmp_path: Path) -> None:
     assert data["lang"] == "eng"
     assert isinstance(data["rules"], Rules)
     assert "book" not in data
+
+
+def test_pages_per_scan_comes_from_the_book_and_the_flag_wins(tmp_path: Path) -> None:
+    path = _book(tmp_path, "pages_per_scan = 2\n")
+    ap = cli._prepare_args()
+    assert cli._with_book(ap, "run", _data(book=str(path)))["pages_per_scan"] == 2
+    data = cli._with_book(ap, "run", _data(book=str(path), pages_per_scan=1))
+    assert data["pages_per_scan"] == 1
+    assert "pages_per_scan" not in cli._with_book(ap, "run", _data())  # default: 1
 
 
 def test_gold_commands_take_the_books_gold_dir(tmp_path: Path) -> None:

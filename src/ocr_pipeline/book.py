@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -152,6 +152,8 @@ class BookConfig(BaseModel):
     end: int | None = Field(default=None, ge=1)
     dpi: int | None = Field(default=None, ge=1)
     psm: int | None = Field(default=None, ge=0, le=13)
+    # 1: one book page per scan (the default); 2: a spread, cut in halves
+    pages_per_scan: Literal[1, 2] | None = None
     gold_dir: _Path | None = None
     rules: Rules
 

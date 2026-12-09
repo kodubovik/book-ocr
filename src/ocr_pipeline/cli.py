@@ -29,6 +29,7 @@ Other modes:
 
 import argparse
 import asyncio
+import contextlib
 import subprocess
 import sys
 from collections.abc import Callable
@@ -86,8 +87,8 @@ from ocr_pipeline.llm.request import (
 )
 from ocr_pipeline.models import SpreadResult
 from ocr_pipeline.noise_filter import filter_note
-from ocr_pipeline.ocr import process_page
-from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count
+from ocr_pipeline.ocr import process_page, shape_warning
+from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count, pdf_page_sizes
 
 BasePipelineConfig = TypeVar("BasePipelineConfig", bound=pydantic.BaseModel)
 
@@ -130,7 +131,7 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument(
         "pdf",
         nargs="?",
-        help="source PDF (each page = 2 book pages); default: the book file's `pdf`",
+        help="source PDF; default: the book file's `pdf`",
     )
     run_pipeline.add_argument(
         "out_file",
@@ -157,6 +158,13 @@ def _prepare_args() -> argparse.ArgumentParser:
     run_pipeline.add_argument("--source", help="provenance line")
     run_pipeline.add_argument("--dpi", type=int)
     run_pipeline.add_argument("--psm", type=int, help="tesseract page mode")
+    run_pipeline.add_argument(
+        "--pages-per-scan",
+        type=int,
+        choices=[1, 2],
+        help="book pages on one PDF page: 1, or 2 = a spread cut into left/right"
+        " halves (default: the book file's, else 1)",
+    )
     run_pipeline.add_argument("--workers", type=int)
     run_pipeline.add_argument(
         "--no-header",
@@ -289,7 +297,18 @@ def _add_book(parser: argparse.ArgumentParser) -> None:
 
 
 # book-file fields `run` takes when the flag isn't given
-_RUN_FIELDS = ("pdf", "title", "author", "source", "lang", "start", "end", "dpi", "psm")
+_RUN_FIELDS = (
+    "pdf",
+    "title",
+    "author",
+    "source",
+    "lang",
+    "start",
+    "end",
+    "dpi",
+    "psm",
+    "pages_per_scan",
+)
 
 
 def _load_book(ap: argparse.ArgumentParser, data: dict[str, Any]) -> BookConfig:
@@ -337,6 +356,10 @@ def _run_pipeline(config: PipelineConfig) -> None:
     n_pages = config.total_pages or count_pages
     start = config.start
     end = config.end or n_pages
+    with contextlib.suppress(subprocess.CalledProcessError, ValueError):
+        sizes = pdf_page_sizes(config.pdf, start, min(end, count_pages))
+        if warning := shape_warning(sizes, config.pages_per_scan):
+            print(f"warning: {warning}", file=sys.stderr)
     ocr_results: dict[int, SpreadResult] = {}
     with ThreadPoolExecutor(max_workers=config.workers) as ex:
         futures = [ex.submit(process_page, config, p) for p in range(start, end + 1)]

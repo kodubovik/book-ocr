@@ -30,9 +30,13 @@ def make_header(config: PipelineConfig) -> str:
     lines.append("  - ocr")
     if config.source:
         lines.append(f"source: {config.source}")
+    split = (
+        "spreads split left/right"
+        if config.pages_per_scan == 2
+        else "one page per scan"
+    )
     lines.append(
-        f"ocr: tesseract ({config.lang}, {config.dpi} DPI, spreads split "
-        "left/right, noise-filtered)"
+        f"ocr: tesseract ({config.lang}, {config.dpi} DPI, {split}, noise-filtered)"
     )
     lines.append(f"ocr-date: {today}")
     lines.append("---\n")
@@ -40,9 +44,13 @@ def make_header(config: PipelineConfig) -> str:
         lines.append(f"# {title}\n")
     if config.author:
         lines.append(f"*{config.author}*\n")
+    pages = (
+        "Each PDF page holds two book\npages, read left-then-right;"
+        if config.pages_per_scan == 2
+        else "Each PDF page holds one book\npage;"
+    )
     lines.append(
-        "*Machine-OCR of a scanned copy. Each PDF page holds two book\n"
-        "pages, read left-then-right; the `## Spread N` headings map to\n"
+        f"*Machine-OCR of a scanned copy. {pages} the `## Spread N` headings map to\n"
         "the source PDF pages. Running heads and page numbers are stripped\n"
         "automatically; expect residual OCR noise — verify quotations\n"
         "against the original before citing.*\n"
