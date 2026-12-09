@@ -84,8 +84,9 @@ class AuditContext:
         return None if limit is None else int(limit)
 
     @property
-    def gold_dir(self) -> Path:
-        return Path(self.settings["gold_dir"])
+    def gold_dir(self) -> Path | None:
+        gold = self.settings["gold_dir"]
+        return None if gold is None else Path(gold)
 
 
 class BatchTask(TypedDict):

@@ -1,0 +1,96 @@
+# Default noise rules for every book (packaged with ocr-pipeline).
+#
+# Only generic values live here: NO book's own heads or names. A book file
+# (config/<book>.toml) overrides what differs, e.g.
+#
+#   [rules.short_fragment]
+#   enabled = false
+#
+# and its head lists are ADDED to the ones below (rule 4 `phrases`, rule 5
+# `heads`), as are --extra-heads from the command line.
+# See the merged result for a book with:  ocr-pipeline config --book <file>
+#
+# Rules are tried in this order; the first match names the removal in
+# <note>.removed.json and <note>.lines.json. Names and order are fixed in
+# code: a book can change values or switch a rule off, not add one.
+# Patterns are Python regexes, matched against the stripped line. Markdown
+# structure (lines starting with # * ! [) is never noise.
+
+# 1. Punctuation/symbol-only fragments: "|", "'", "}", ". |"
+[rules.symbols]
+enabled = true
+pattern = '^[^A-Za-z0-9]{1,8}$'
+
+# 2. Bare lowercase roman page numbers on their own line: "ix", "xiv"
+[rules.roman_page_number]
+enabled = true
+pattern = '^[ivxl]{2,8}$'
+
+# 3. Page number + ALL-CAPS running head: "6 A. N, AUTHOR"
+[rules.page_number_head]
+enabled = true
+pattern = '^\d{1,3} [A-Z][A-Z ,.]{2,}$'
+
+# 4. A known head with a page marker before or after it: "INTRODUCTION xiii",
+#    "xiv INTRODUCTION", "BIBLIOGRAPHY 139". The pattern's `body` group must
+#    equal one of `phrases`, and the line must hold more than the phrase
+#    (a bare "INTRODUCTION" is a real heading and stays).
+#    Book files ADD to `phrases` (e.g. the author's name as a running head).
+[rules.head_with_page_marker]
+enabled = true
+pattern = '''^(?:[XVIxvi]+ )?(?P<body>.+?)(?P<post>[ XVI0-9.'‘’xvi]*)[Y]?$'''
+phrases = [
+    "INTRODUCTION",
+    "EDITORIAL PREFACE",
+    "GENERAL TABLE OF CONTENTS",
+    "BIBLIOGRAPHY",
+    "INDEX OF NAMES",
+    "GLOSSARY",
+    "FOREWORD",
+]
+
+# 5. A known running head + its page number on the same line:
+#    "CHAPTER TITLE ONE 9". A junk prefix matching `junk_prefix`
+#    is tolerated: "i CHAPTER TITLE FOUR 79". A table-of-
+#    contents row ("IV. CHAPTER TITLE TWO 15") isn't matched.
+#    Running heads are book-specific, so the default list is empty; book
+#    files ADD to `heads`.
+[rules.running_head_with_page]
+enabled = true
+heads = []
+junk_prefix = '^[xvi]+ '
+
+# 6. Long ALL-CAPS garble from page edges / gutter skew:
+#    "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te".
+#    Noise when: at least `min_length` chars and `min_tokens` words with a
+#    letter; doesn't end in `sentence_end`; has none of `structured_punct`
+#    (TOC rows, addresses and index rows have them); no all-lowercase word;
+#    at least one mixed-case word; and capitals are >= `caps_ratio` of letters.
+[rules.caps_garble]
+enabled = true
+min_length = 28
+min_tokens = 3
+caps_ratio = 0.75
+structured_punct = ".,(;—/"
+sentence_end = ".,;:!?…"
+
+# 7. Short fragments from page edges: "t", "th", "nS SE", "a Ta le", "I ee".
+#    Noise when: at most `max_length` chars, a lowercase letter or digit,
+#    doesn't end in `closing_punct`, and isn't one of `safe_words`
+#    (compared lowercased, with spaces and dots trimmed).
+[rules.short_fragment]
+enabled = true
+max_length = 8
+closing_punct = ".,;:!?…\"'’”)}]"
+safe_words = [
+    "a", "an", "in", "if", "of", "on", "to", "is", "it", "or", "as", "at",
+    "be", "by", "do", "go", "he", "hi", "me", "my", "no", "so", "up", "us",
+    "we", "and", "the", "but", "for", "not", "you", "with", "from", "had",
+    "has", "his", "her", "was", "are", "can", "may", "say", "two", "one",
+    "own", "its", "etc", "ok",
+]
+
+# 8. Very short ALL-CAPS junk: "G", "Y]", "XII" (at most `max_length` chars)
+[rules.short_caps]
+enabled = true
+max_length = 4

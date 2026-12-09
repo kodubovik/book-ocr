@@ -34,3 +34,10 @@ review.md
 # Real-answer fetcher (local, like the check script)
 scripts/fetch_llm_answers.py
 review-archive/
+
+# Local V1 release checklist
+release.md
+
+# Book configs are local (a real book's heads, PDF path); only the example is committed
+config/*.toml
+!config/example.toml

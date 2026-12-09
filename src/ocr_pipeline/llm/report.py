@@ -24,9 +24,9 @@ from ocr_pipeline.llm.request import Batch
 GoldLabels = dict[int, set[str]]
 
 
-def load_gold_labels(gold_dir: Path) -> GoldLabels:
-    """`wrongly_removed` per labelled spread. Missing directory: no labels."""
-    if not gold_dir.is_dir():
+def load_gold_labels(gold_dir: Path | None) -> GoldLabels:
+    """`wrongly_removed` per labelled spread. No or missing directory: no labels."""
+    if gold_dir is None or not gold_dir.is_dir():
         return {}
     labels: GoldLabels = {}
     for path in sorted(gold_dir.glob("spread_*.labels.json")):

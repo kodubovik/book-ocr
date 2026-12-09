@@ -27,7 +27,8 @@ step "pytest" uv run pytest -q
 smoke() {
     local tmp
     tmp=$(mktemp -d)
-    # A 2-page landscape PDF with one line of text on each half.
+    # A 2-page landscape PDF: one line of text on each half, and on each
+    # half a running head + page number of the sample book (config/example.toml).
     python3 - "$tmp/two.pdf" <<'EOF'
 import sys
 
@@ -35,7 +36,9 @@ objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
 kids = []
 for n in (1, 2):
-    content = (f"BT /F1 24 Tf 60 300 Td (Left page {n} text) Tj ET "
+    content = (f"BT /F1 24 Tf 60 520 Td (MY BOOK TITLE {2 * n}) Tj ET "
+               f"BT /F1 24 Tf 460 520 Td (CHAPTER ONE, THE START {2 * n + 1}) Tj ET "
+               f"BT /F1 24 Tf 60 300 Td (Left page {n} text) Tj ET "
                f"BT /F1 24 Tf 460 300 Td (Right page {n} text) Tj ET")
     objs.append(f"<< /Length {len(content)} >>\nstream\n{content}\nendstream")
     objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] "
@@ -53,10 +56,21 @@ out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%
 open(sys.argv[1], "wb").write(out)
 EOF
     local ok=0 out
-    # 1. Happy path: both spreads OCR'd, no failures.
-    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/ok" "$tmp/w1" --dpi 100 --psm 6 2>&1)
+    # 1. Happy path: both spreads OCR'd, no failures; the sample book's
+    #    running heads are removed by its config, and recorded as such.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/ok" "$tmp/w1" --dpi 100 --psm 6 \
+        --book config/example.toml 2>&1)
     if [[ $out != *"done pages 1..2 of 2 ->"* ]] || [[ $(grep -c "Right page" "$tmp/ok.md") -ne 2 ]]; then
         echo "   happy path: unexpected result"; echo "$out" | tail -5; ok=1
+    fi
+    if grep -q "MY BOOK TITLE\|CHAPTER ONE" "$tmp/ok.md" \
+        || [[ $(grep -c '"running_head_with_page"' "$tmp/ok.removed.json") -ne 4 ]]; then
+        echo "   book config: expected 4 running heads removed"; grep -n "TITLE\|CHAPTER" "$tmp/ok.md"; ok=1
+    fi
+    # 1b. Without the book file the default has no running heads: they stay.
+    uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/nobook" "$tmp/w4" --dpi 100 --psm 6 >/dev/null 2>&1
+    if [[ $(grep -c "MY BOOK TITLE" "$tmp/nobook.md") -ne 2 ]]; then
+        echo "   default config: expected the 2 'MY BOOK TITLE' heads kept"; ok=1
     fi
     # 2. OCR failure: every spread fails, the run still completes.
     out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/bad" "$tmp/w2" --dpi 100 --lang zzz 2>&1)

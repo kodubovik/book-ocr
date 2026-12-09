@@ -137,7 +137,7 @@ def run_settings(
     decoys_per_batch: int,
     seed: int,
     limit: int | None,
-    gold_dir: Path,
+    gold_dir: Path | None,
     out_dir: Path,
     from_run: Path | None,
 ) -> dict[str, Any]:
@@ -160,7 +160,7 @@ def run_settings(
         "decoys_per_batch": decoys_per_batch,
         "seed": seed,
         "limit": limit,
-        "gold_dir": str(gold_dir),
+        "gold_dir": str(gold_dir) if gold_dir else None,
         "out_dir": str(out_dir),
         "from_run": str(from_run) if from_run else None,
     }
