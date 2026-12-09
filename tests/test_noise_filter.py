@@ -4,19 +4,24 @@ import string
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from sample_book import EXAMPLE, SAMPLE_RULES
 
+from ocr_pipeline.book import load_book
 from ocr_pipeline.noise_filter import (
-    _NUM_HEAD,
-    _ROMAN_NUM,
-    _SYMBOLS,
-    NOISE_HEAD_PHRASES,
-    NOISE_RUNNING_HEADS,
-    SAFE_SHORT_WORDS,
     cleanup_note,
     collapse_blank_runs,
     filter_note,
     is_noise_line,
 )
+
+# the sample book's rules (config/example.toml on the packaged default)
+R = SAMPLE_RULES
+_SYMBOLS = R.symbols.pattern
+_ROMAN_NUM = R.roman_page_number.pattern
+_NUM_HEAD = R.page_number_head.pattern
+NOISE_HEAD_PHRASES = list(R.head_with_page_marker.phrases)
+NOISE_RUNNING_HEADS = list(R.running_head_with_page.heads)
+SAFE_SHORT_WORDS = R.short_fragment.safe_words
 
 
 @pytest.mark.parametrize(
@@ -37,8 +42,8 @@ from ocr_pipeline.noise_filter import (
         "xiv INTRODUCTION",
         "BIBLIOGRAPHY 139",
         # 5. book running head + page number, with tolerated junk prefix
-        "CHAPTER TITLE ONE 9",
-        "i CHAPTER TITLE FOUR 79",
+        "MY BOOK TITLE 9",
+        "i CHAPTER ONE, THE START 79",
         # 6. caps garble from page edges
         "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te",
         # 7. short edge fragments
@@ -54,7 +59,7 @@ from ocr_pipeline.noise_filter import (
     ],
 )
 def test_noise_lines_are_detected(line: str) -> None:
-    assert is_noise_line(line, NOISE_HEAD_PHRASES)
+    assert is_noise_line(line, R)
 
 
 # --- Strategies: one generator per noise rule in `is_noise_line` -----------
@@ -150,7 +155,7 @@ noise_line = st.one_of(
 def test_generated_noise_lines_are_noise(line: str) -> None:
     """Checks the strategies, not the filter: every generated line must be
     one the filter really removes, or the properties test the wrong inputs."""
-    assert is_noise_line(line.strip(), NOISE_HEAD_PHRASES)
+    assert is_noise_line(line.strip(), R)
 
 
 @pytest.mark.parametrize(
@@ -172,18 +177,18 @@ def test_generated_noise_lines_are_noise(line: str) -> None:
         "Some University A. B. EDITOR",
         "P.O. Box 17, 3300 AA Dordrecht",
         # a table-of-contents row and a bare head without a page marker
-        "IV. CHAPTER TITLE TWO 15",
+        "IV. CHAPTER ONE, THE START 15",
         "INTRODUCTION",
     ],
 )
 def test_real_lines_are_kept(line: str) -> None:
-    assert not is_noise_line(line, NOISE_HEAD_PHRASES)
+    assert not is_noise_line(line, R)
 
 
 def test_extra_heads_extend_the_known_heads() -> None:
-    line = "MY BOOK TITLE 42"
-    assert not is_noise_line(line, NOISE_HEAD_PHRASES)
-    assert is_noise_line(line, [*NOISE_HEAD_PHRASES, "MY BOOK TITLE"])
+    line = "OTHER TITLE 42"
+    assert not is_noise_line(line, R)
+    assert is_noise_line(line, load_book(EXAMPLE, ["OTHER TITLE"]).rules)
 
 
 def test_cleanup_note_removes_noise_and_reports_it() -> None:
@@ -227,12 +232,12 @@ def test_filter_note_can_leave_blank_lines_alone() -> None:
     assert filter_note(text, remove_blank_lines=False) == cleanup_note(text)
 
 
-def test_cleanup_note_accepts_extra_heads_as_tuple_or_list() -> None:
+def test_cleanup_note_uses_the_books_rules() -> None:
     text = "Body text here.\nMY BOOK TITLE 42"
-    for heads in (("MY BOOK TITLE",), ["MY BOOK TITLE"]):
-        clean, removed = cleanup_note(text, heads)
-        assert clean == "Body text here."
-        assert removed == [(2, "MY BOOK TITLE 42")]
+    assert cleanup_note(text) == (text, [])  # the default has no running heads
+    clean, removed = cleanup_note(text, R)
+    assert clean == "Body text here."
+    assert removed == [(2, "MY BOOK TITLE 42")]
 
 
 # --- Notes: noise mixed with the lines cleanup_note must keep ---------------
@@ -246,7 +251,7 @@ real_line = st.sampled_from(
         "He said.",
         "and",
         "Some University A. B. EDITOR",
-        "IV. CHAPTER TITLE TWO 15",
+        "IV. CHAPTER ONE, THE START 15",
         "INTRODUCTION",
         "## Spread 3",
         "# Heading",
@@ -271,7 +276,7 @@ notes = st.tuples(
 def test_removed_lines_are_the_input_lines_at_those_numbers(note: str) -> None:
     """Nothing invented: every (lineno, line) in the record is exactly the
     input's line at that number."""
-    clean, removed = cleanup_note(note)
+    clean, removed = cleanup_note(note, R)
     note_lines = note.split("\n")
     for lineno, line in removed:
         assert line == note_lines[lineno - 1]
@@ -280,8 +285,8 @@ def test_removed_lines_are_the_input_lines_at_those_numbers(note: str) -> None:
 @given(notes)
 def test_cleaning_twice_changes_nothing(note: str) -> None:
     """Idempotent: filtering the clean output again changes nothing."""
-    clean, _ = cleanup_note(note)
-    clean_second, removed_second = cleanup_note(clean)
+    clean, _ = cleanup_note(note, R)
+    clean_second, removed_second = cleanup_note(clean, R)
     assert clean == clean_second
     assert removed_second == []
 
@@ -290,7 +295,7 @@ def test_cleaning_twice_changes_nothing(note: str) -> None:
 def test_input_minus_removed_lines_is_the_clean_text(note: str) -> None:
     """Reconstruction: the input's lines, minus the removed ones, are exactly
     the clean text."""
-    clean, removed = cleanup_note(note)
+    clean, removed = cleanup_note(note, R)
     note_lines = note.split("\n")
     reconstructed = []
     for lineno, raw in enumerate(note_lines, 1):
@@ -306,7 +311,7 @@ def test_input_minus_removed_lines_is_the_clean_text(note: str) -> None:
 def test_filter_note_input_minus_removed_lines_is_the_clean_text(note: str) -> None:
     """Noise and collapsed blank lines together: the input's lines, minus
     every recorded one, are exactly the clean text."""
-    clean, removed = filter_note(note)
+    clean, removed = filter_note(note, R)
     gone = {n for n, _ in removed}
     lines = note.split("\n")
     assert [lines[n - 1] for n, _ in removed] == [s for _, s in removed]

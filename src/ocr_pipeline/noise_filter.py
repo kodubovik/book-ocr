@@ -2,114 +2,22 @@
 an assembled Markdown note."""
 
 import re
-from collections.abc import Sequence
 
-# Running-head phrases that appear at page tops: "INTRODUCTION xiii",
-# "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR"...
-# Extend per book with --extra-heads, e.g. --extra-heads "MY BOOK TITLE,AUTHOR X".
-NOISE_HEAD_PHRASES = [
-    "INTRODUCTION",
-    "EDITORIAL PREFACE",
-    "GENERAL TABLE OF CONTENTS",
-    "BIBLIOGRAPHY",
-    "INDEX OF NAMES",
-    "GLOSSARY",
-    "FOREWORD",
-    "A. N. AUTHOR",
-    "A. N, AUTHOR",
-]
-
-# Book-specific running heads that carry a page number on the SAME line,
-# e.g. "CHAPTER TITLE ONE 9". Lines starting with a section
-# ordinal ("IV. CHAPTER TITLE TWO 15" from a table of
-# contents) are NOT matched and stay untouched.
-NOISE_RUNNING_HEADS = [
-    "CHAPTER TITLE ONE",
-    "CHAPTER TITLE TWO",
-    "CHAPTER TITLE THREE",
-    "MY BOOK TITLE",
-    "CHAPTER TITLE FOUR",
-]
-
-# Tiny words that may legitimately stand on their own line.
-SAFE_SHORT_WORDS = {
-    "a",
-    "an",
-    "in",
-    "if",
-    "of",
-    "on",
-    "to",
-    "is",
-    "it",
-    "or",
-    "as",
-    "at",
-    "be",
-    "by",
-    "do",
-    "go",
-    "he",
-    "hi",
-    "me",
-    "my",
-    "no",
-    "so",
-    "up",
-    "us",
-    "we",
-    "and",
-    "the",
-    "but",
-    "for",
-    "not",
-    "you",
-    "with",
-    "from",
-    "had",
-    "has",
-    "his",
-    "her",
-    "was",
-    "are",
-    "can",
-    "may",
-    "say",
-    "two",
-    "one",
-    "own",
-    "its",
-    "etc",
-    "ok",
-}
-
-_NUM_HEAD = re.compile(r"^\d{1,3} [A-Z][A-Z ,.]{2,}$")
-_ROMAN_NUM = re.compile(r"^[ivxl]{2,8}$")
-_SYMBOLS = re.compile(r"^[^A-Za-z0-9]{1,8}$")
-_PAGE_TRAIL = re.compile(
-    r"^(?:[XVIxvi]+ )?(?P<body>.+?)(?P<post>[ XVI0-9.'\u2018\u2019xvi]*)[Y]?$"
-)
-
-# Structured/really-typed text keeps these: TOC rows, index rows,
-# cataloguing data, addresses ("P.O. Box 17, 3300 AA ..."). Garble never has
-# them, except a stray ")" which we allow.
-_GARBLE_PUNCT = ".,(;—/"
-_CAPS_RATIO = 0.75  # garble is >=75% capitals; real prose (even caps-heavy
-#                       lines like title attributions) is below that
+from ocr_pipeline.book import CapsGarbleRule, Rules, default_rules
 
 
-def _caps_garble(s: str) -> bool:
+def _caps_garble(s: str, rule: CapsGarbleRule) -> bool:
     """Long lines of garbled ALL-CAPS text from page edges/gutter skew, e.g.
-    "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te ...".
+    "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te".
     Distinguishing features vs real caps-heavy content ('Some University
     A. B. EDITOR'): garble has no fully-lowercase word, no structured
     punctuation (.,();:—), and ~85% capital letters."""
-    if len(s) < 28 or s[-1] in ".,;:!?…":
+    if len(s) < rule.min_length or s[-1] in rule.sentence_end:
         return False
-    if re.search(f"[{_GARBLE_PUNCT}]", s):
+    if any(c in rule.structured_punct for c in s):
         return False
     tokens = [t for t in s.split() if re.search(r"[A-Za-z]", t)]
-    if len(tokens) < 3:
+    if len(tokens) < rule.min_tokens:
         return False
     if any(re.fullmatch(r"[a-z]+", t) for t in tokens):
         return False  # a real lowercase word: "and", "of", "Some"...
@@ -120,66 +28,65 @@ def _caps_garble(s: str) -> bool:
     if not letters:
         return False
     upper = sum(1 for c in letters if c.isupper())
-    return upper / len(letters) >= _CAPS_RATIO
+    return upper / len(letters) >= rule.caps_ratio
 
 
-def noise_rule(s: str, head_phrases: list[str]) -> str | None:
-    """The name of the rule that makes a body line OCR noise (running head,
-    page num, gutter junk), or None. Always None for markdown-structural lines
-    ('#', '*', '!', '[' — headings, emphasis, images, links)."""
+def noise_rule(s: str, rules: Rules) -> str | None:
+    """The name of the first enabled rule that makes a body line OCR noise
+    (running head, page num, gutter junk), or None. Always None for
+    markdown-structural lines ('#', '*', '!', '[' — headings, emphasis,
+    images, links). What each rule catches: `default_book.toml`."""
     if not s or s.startswith(("#", "*", "!", "[")):
         return None
-    # 1. punctuation/symbol-only fragments: "|", "'", "'", "}", ". |"
-    if _SYMBOLS.match(s):
+    r = rules
+    if r.symbols.enabled and r.symbols.pattern.match(s):
         return "symbols"
-    # 2. bare lowercase roman page numbers: ix, xi, xiv, xx
-    if _ROMAN_NUM.match(s):
+    if r.roman_page_number.enabled and r.roman_page_number.pattern.match(s):
         return "roman_page_number"
-    # 3. page number + ALL-CAPS running head: "6 A. N, AUTHOR"
-    if _NUM_HEAD.match(s):
+    if r.page_number_head.enabled and r.page_number_head.pattern.match(s):
         return "page_number_head"
-    # 4. known head with a leading/trailing page marker: "INTRODUCTION xiii",
-    #    "xiv INTRODUCTION", "BIBLIOGRAPHY 139", "A. N. AUTHOR '"
-    m = _PAGE_TRAIL.match(s)
-    if m and m.group("body") in head_phrases and m.group("body") != s:
+    head = r.head_with_page_marker
+    m = head.pattern.match(s) if head.enabled else None
+    if m and m.group("body") in head.phrases and m.group("body") != s:
         return "head_with_page_marker"
-    # 5. known running head + page number on the same line (an "i " footnote
-    #    marker or similar junk prefix is tolerated: "i CHAPTER TITLE... 79")
-    s_head = re.sub(r"^[xvi]+ ", "", s)
-    for phrase in NOISE_RUNNING_HEADS:
-        if s.startswith(phrase + " ") and s[len(phrase) + 1 :].isdigit():
-            return "running_head_with_page"
-        if s_head.startswith(phrase + " ") and s_head[len(phrase) + 1 :].isdigit():
-            return "running_head_with_page"
-    # 6. long caps-garble lines from page edges (see _caps_garble)
-    if _caps_garble(s):
+    running = r.running_head_with_page
+    if running.enabled:
+        s_head = running.junk_prefix.sub("", s, count=1)
+        for phrase in running.heads:
+            for line in (s, s_head):
+                if line.startswith(phrase + " ") and line[len(phrase) + 1 :].isdigit():
+                    return "running_head_with_page"
+    if r.caps_garble.enabled and _caps_garble(s, r.caps_garble):
         return "caps_garble"
-    # 7. short fragments from page edges: "t", "th", "nS SE", "a Ta le",
-    #    "I ee" — no sentence-ending punctuation, not a real short word.
+    frag = r.short_fragment
     if (
-        len(s) <= 8
+        frag.enabled
+        and len(s) <= frag.max_length
         and re.search(r"[a-z0-9]", s)
-        and s[-1] not in ".,;:!?…\"'\u2019\u201d)}]"
-        and s.lower().strip(" .") not in SAFE_SHORT_WORDS
+        and s[-1] not in frag.closing_punct
+        and s.lower().strip(" .") not in frag.safe_words
     ):
         return "short_fragment"
-    # 8. very short all-caps junk: "G", "Y]", "XII"
-    return "short_caps" if len(s) <= 4 and s.isupper() else None
+    caps = r.short_caps
+    if caps.enabled and len(s) <= caps.max_length and s.isupper():
+        return "short_caps"
+    return None
 
 
-def is_noise_line(s: str, head_phrases: list[str]) -> bool:
-    """True when any noise rule matches the line (see noise_rule)."""
-    return noise_rule(s, head_phrases) is not None
+def is_noise_line(s: str, rules: Rules) -> bool:
+    """True when any enabled noise rule matches the line (see noise_rule)."""
+    return noise_rule(s, rules) is not None
 
 
 def cleanup_note(
-    text: str, extra_heads: Sequence[str] = ()
+    text: str, rules: Rules | None = None
 ) -> tuple[str, list[tuple[int, str]]]:
     """Filter OCR noise lines out of an assembled note. Returns
     (clean_text, removed_list) with 1-based line numbers.
     Preserves YAML frontmatter, headings and every blank line: blank lines
-    aren't noise (collapsing them is collapse_blank_runs, a separate step)."""
-    head_phrases = NOISE_HEAD_PHRASES + list(extra_heads)
+    aren't noise (collapsing them is collapse_blank_runs, a separate step).
+    `rules`: the book's noise rules; None = the packaged default."""
+    rules = rules or default_rules()
     lines = text.split("\n")
     out = []
     removed: list[tuple[int, str]] = []
@@ -195,7 +102,7 @@ def cleanup_note(
             if s == "---":
                 in_frontmatter = False
             continue
-        if is_noise_line(s, head_phrases):
+        if is_noise_line(s, rules):
             removed.append((lineno, raw))
             continue
         out.append(raw)
@@ -217,12 +124,12 @@ def collapse_blank_runs(text: str) -> tuple[str, list[tuple[int, str]]]:
 
 
 def filter_note(
-    text: str, extra_heads: Sequence[str] = (), *, remove_blank_lines: bool = True
+    text: str, rules: Rules | None = None, *, remove_blank_lines: bool = True
 ) -> tuple[str, list[tuple[int, str]]]:
     """cleanup_note, then (unless remove_blank_lines is False)
     collapse_blank_runs. Every removed line, noise or blank, is reported by
     its line number in `text`."""
-    clean, removed = cleanup_note(text, extra_heads)
+    clean, removed = cleanup_note(text, rules)
     if not remove_blank_lines:
         return clean, removed
     clean, blanks = collapse_blank_runs(clean)

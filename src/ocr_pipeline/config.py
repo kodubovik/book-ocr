@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from ocr_pipeline.book import Rules, default_rules
+
 
 def _resolve_path(v: Path) -> Path:
     return v.expanduser().resolve()
@@ -20,23 +22,18 @@ def _resolve_path(v: Path) -> Path:
 
 ResolvedPath = Annotated[Path, AfterValidator(_resolve_path)]
 OutFormat = Literal["md"]
+# book pages on one scanned PDF page: 1 (a single page) or 2 (a spread,
+# cut into exact left/right halves)
+PagesPerScan = Literal[1, 2]
 
 
 class BaseConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    extra_heads: list[str] = Field(default_factory=list)
+    # the book's noise rules: the packaged default, a book file on top
+    # (--book) and --extra-heads added (see book.load_book)
+    rules: Rules = Field(default_factory=default_rules)
     remove_blank_lines: bool = True
-
-    @field_validator("extra_heads", mode="before")
-    @classmethod
-    def split_csv(cls, v: object) -> object:
-        return v.split(",") if isinstance(v, str) else v
-
-    @field_validator("extra_heads", mode="after")
-    @classmethod
-    def trim_csv(cls, v: list[str]) -> list[str]:
-        return [h.strip() for h in v if h.strip()]
 
 
 class PipelineConfig(BaseConfig):
@@ -53,6 +50,7 @@ class PipelineConfig(BaseConfig):
     source: str | None = None
     dpi: int = Field(default=300, ge=1)
     psm: int = Field(default=6, ge=0, le=13)
+    pages_per_scan: PagesPerScan = 1
     workers: int = Field(default=4, ge=1)
     no_header: bool = False
 
@@ -136,7 +134,8 @@ class LlmEvalConfig(BaseModel):
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
     kept: bool = False
-    gold_dir: ResolvedPath = Path("data/gold")
+    # None: no gold (a --book without gold_dir); no labels, no gold metrics
+    gold_dir: ResolvedPath | None = Path("data/gold")
     out_dir: ResolvedPath = Path("data/work/llm_runs")
 
     @field_validator("note", mode="after")
@@ -162,7 +161,7 @@ class AuditConfig(BaseModel):
     decoys_per_batch: int = Field(default=3, ge=0)
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
-    gold_dir: ResolvedPath = Path("data/gold")
+    gold_dir: ResolvedPath | None = Path("data/gold")  # None: no gold
     out_dir: ResolvedPath = Path("data/work/llm_runs")
     from_run: ResolvedPath | None = None
     resume: str | None = None

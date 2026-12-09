@@ -77,7 +77,8 @@ class FakeTools:
 
 @pytest.fixture
 def config(make_config: Callable[..., PipelineConfig]) -> PipelineConfig:
-    cfg = make_config()
+    """A spread book: 2 book pages per scan, cut into halves."""
+    cfg = make_config(pages_per_scan=2)
     cfg.temp_work_dir.mkdir()
     return cfg
 
@@ -100,6 +101,42 @@ def test_process_page_ocrs_both_halves_and_cleans_up(
     assert result.left == result.right != ()
     assert result.error == ""
     assert _pngs(config) == []
+
+
+def test_one_page_per_scan_ocrs_the_whole_page_as_left(
+    monkeypatch: pytest.MonkeyPatch,
+    make_config: Callable[..., PipelineConfig],
+    tesseract_tsv: str,
+) -> None:
+    config = make_config()  # pages_per_scan defaults to 1
+    config.temp_work_dir.mkdir()
+    tools = FakeTools(tesseract_tsv)
+    _use(monkeypatch, tools)
+    result = ocr.process_page(config, 4)
+    assert result.success
+    assert result.left != () and result.right == ()
+    assert _pngs(config) == []
+    assert "## Spread 4" in result.to_markdown()
+
+
+@pytest.mark.parametrize(
+    ("sizes", "pages_per_scan", "expected"),
+    [
+        ([(600.0, 800.0)] * 3, 1, None),
+        ([(800.0, 600.0)] * 3, 2, None),
+        ([(800.0, 600.0)] * 3, 1, "3 of 3 PDF pages are landscape"),
+        ([(600.0, 800.0), (800.0, 600.0)], 2, "1 of 2 PDF pages are portrait"),
+        ([(600.0, 600.0)], 2, "1 of 1 PDF pages are portrait"),
+    ],
+)
+def test_shape_warning_when_pages_disagree_with_the_setting(
+    sizes: list[tuple[float, float]], pages_per_scan: int, expected: str | None
+) -> None:
+    warning = ocr.shape_warning(sizes, pages_per_scan)
+    if expected is None:
+        assert warning is None
+    else:
+        assert warning is not None and warning.startswith(expected)
 
 
 def test_process_page_fails_when_a_crop_writes_no_file(

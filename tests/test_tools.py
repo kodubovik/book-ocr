@@ -50,3 +50,20 @@ def test_pdf_page_count_raises_without_a_pages_line(
     monkeypatch.setattr(tools, "run", fake_run("Title: x\n"))
     with pytest.raises(tools.ToolError, match="book.pdf"):
         tools.pdf_page_count(Path("book.pdf"))
+
+
+# real `pdfinfo -f 1 -l 2` output of a spread scan stored portrait, rotated 90°
+_PDFINFO_PAGES = """Pages:           85
+Page    1 size:  612 x 841 pts
+Page    1 rot:   90
+Page    2 size:  612 x 841 pts
+Page    2 rot:   0
+"""
+
+
+def test_pdf_page_sizes_reads_pdfinfo_and_applies_rotation(
+    monkeypatch: pytest.MonkeyPatch, fake_run: Callable[..., FakeRun]
+) -> None:
+    monkeypatch.setattr(tools, "run", fake_run(_PDFINFO_PAGES))
+    sizes = tools.pdf_page_sizes(Path("book.pdf"), 1, 2)
+    assert sizes == [(841.0, 612.0), (612.0, 841.0)]

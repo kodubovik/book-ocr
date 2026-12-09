@@ -73,6 +73,26 @@ def pdf_page_count(pdf_path: Path) -> int:
     raise ToolError(f"Could not determine page count from pdfinfo for {pdf_path}")
 
 
+def pdf_page_sizes(pdf_path: Path, first: int, last: int) -> list[tuple[float, float]]:
+    """(width, height) in points of PDF pages first..last, as displayed
+    (a page rotated by 90 or 270 degrees has its sides swapped)."""
+    r = run([PDFINFO, "-f", str(first), "-l", str(last), pdf_path], True)
+    sizes: dict[int, tuple[float, float]] = {}
+    rotated: set[int] = set()
+    for line in r.stdout.splitlines():
+        words = line.split()
+        if len(words) < 4 or words[0] != "Page" or not words[1].isdigit():
+            continue
+        page = int(words[1])
+        if words[2] == "size:":
+            sizes[page] = (float(words[3]), float(words[5]))
+        elif words[2] == "rot:" and int(words[3]) % 180 == 90:
+            rotated.add(page)
+    return [
+        (h, w) if page in rotated else (w, h) for page, (w, h) in sorted(sizes.items())
+    ]
+
+
 def page_size(png_path: Path) -> tuple[int, int]:
     """Pixel (width, height) of an image"""
     r = run([SIPS, "-g", "pixelWidth", "-g", "pixelHeight", png_path])

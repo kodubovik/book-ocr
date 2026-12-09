@@ -187,10 +187,12 @@ class GoldSpread:
     wrongly_removed: frozenset[str]
 
 
-def load_gold(gold_dir: Path) -> dict[int, GoldSpread]:
+def load_gold(gold_dir: Path | None) -> dict[int, GoldSpread]:
     """`missed_noise` and `wrongly_removed` from every
     `spread_NNN.labels.json` in `gold_dir`; `{}` when there's none."""
     gold: dict[int, GoldSpread] = {}
+    if gold_dir is None:
+        return gold
     for path in sorted(gold_dir.glob("spread_*.labels.json")):
         data = json.loads(path.read_text())
         gold[data["spread"]] = GoldSpread(

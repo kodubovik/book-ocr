@@ -27,18 +27,31 @@ step "pytest" uv run pytest -q
 smoke() {
     local tmp
     tmp=$(mktemp -d)
-    # A 2-page landscape PDF with one line of text on each half.
-    python3 - "$tmp/two.pdf" <<'EOF'
+    # A 2-page landscape PDF: one line of text on each half, and on each
+    # half a running head + page number of the sample book (config/example.toml).
+    # With a 2nd argument "portrait": a 2-page portrait PDF, one book page each.
+    local gen
+    gen=$(cat <<'EOF'
 import sys
+
+portrait = sys.argv[2:] == ["portrait"]
 
 objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
 kids = []
 for n in (1, 2):
-    content = (f"BT /F1 24 Tf 60 300 Td (Left page {n} text) Tj ET "
-               f"BT /F1 24 Tf 460 300 Td (Right page {n} text) Tj ET")
+    if portrait:
+        box = "600 800"
+        content = (f"BT /F1 24 Tf 60 720 Td (MY BOOK TITLE {n}) Tj ET "
+                   f"BT /F1 24 Tf 60 400 Td (Single page {n} text) Tj ET")
+    else:
+        box = "800 600"
+        content = (f"BT /F1 24 Tf 60 520 Td (MY BOOK TITLE {2 * n}) Tj ET "
+                   f"BT /F1 24 Tf 460 520 Td (CHAPTER ONE, THE START {2 * n + 1}) Tj ET "
+                   f"BT /F1 24 Tf 60 300 Td (Left page {n} text) Tj ET "
+                   f"BT /F1 24 Tf 460 300 Td (Right page {n} text) Tj ET")
     objs.append(f"<< /Length {len(content)} >>\nstream\n{content}\nendstream")
-    objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] "
+    objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {box}] "
                 f"/Contents {len(objs)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>")
     kids.append(len(objs))
 objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>"
@@ -52,11 +65,38 @@ out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
 out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 open(sys.argv[1], "wb").write(out)
 EOF
+)
+    python3 -c "$gen" "$tmp/two.pdf"
+    python3 -c "$gen" "$tmp/one.pdf" portrait
     local ok=0 out
-    # 1. Happy path: both spreads OCR'd, no failures.
-    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/ok" "$tmp/w1" --dpi 100 --psm 6 2>&1)
-    if [[ $out != *"done pages 1..2 of 2 ->"* ]] || [[ $(grep -c "Right page" "$tmp/ok.md") -ne 2 ]]; then
+    # 1. Happy path: both spreads OCR'd, no failures; the sample book's
+    #    running heads are removed by its config, and recorded as such.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/ok" "$tmp/w1" --dpi 100 --psm 6 \
+        --book config/example.toml 2>&1)
+    if [[ $out != *"done pages 1..2 of 2 ->"* ]] || [[ $(grep -c "Right page" "$tmp/ok.md") -ne 2 ]] \
+        || [[ $out == *"warning:"* ]]; then
         echo "   happy path: unexpected result"; echo "$out" | tail -5; ok=1
+    fi
+    if grep -q "MY BOOK TITLE\|CHAPTER ONE" "$tmp/ok.md" \
+        || [[ $(grep -c '"running_head_with_page"' "$tmp/ok.removed.json") -ne 4 ]]; then
+        echo "   book config: expected 4 running heads removed"; grep -n "TITLE\|CHAPTER" "$tmp/ok.md"; ok=1
+    fi
+    # 1b. Without the book file the default has no running heads: they stay.
+    #     The default is 1 page per scan, so the landscape pages get a warning.
+    out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/nobook" "$tmp/w4" --dpi 100 --psm 6 2>&1)
+    if [[ $(grep -c "MY BOOK TITLE" "$tmp/nobook.md") -ne 2 ]]; then
+        echo "   default config: expected the 2 'MY BOOK TITLE' heads kept"; ok=1
+    fi
+    if [[ $out != *"warning: 2 of 2 PDF pages are landscape"* ]]; then
+        echo "   shape warning: expected one for landscape pages"; echo "$out" | tail -5; ok=1
+    fi
+    # 1c. One book page per scan (G1a): a portrait PDF, OCR'd whole, no warning;
+    #     each page is still a "## Spread N" section, the book's heads removed.
+    out=$(uv run ocr-pipeline run "$tmp/one.pdf" "$tmp/single" "$tmp/w5" --dpi 100 --psm 6 \
+        --book config/example.toml --pages-per-scan 1 2>&1)
+    if [[ $out == *"warning:"* ]] || [[ $(grep -c "Single page" "$tmp/single.md") -ne 2 ]] \
+        || [[ $(grep -c "^## Spread" "$tmp/single.md") -ne 2 ]] || grep -q "MY BOOK TITLE" "$tmp/single.md"; then
+        echo "   one page per scan: unexpected result"; echo "$out" | tail -5; cat "$tmp/single.md"; ok=1
     fi
     # 2. OCR failure: every spread fails, the run still completes.
     out=$(uv run ocr-pipeline run "$tmp/two.pdf" "$tmp/bad" "$tmp/w2" --dpi 100 --lang zzz 2>&1)

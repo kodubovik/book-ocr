@@ -11,9 +11,10 @@ from itertools import groupby
 from pathlib import Path
 from typing import Literal, TypedDict
 
+from ocr_pipeline.book import Rules, default_rules
 from ocr_pipeline.config import PipelineConfig
 from ocr_pipeline.models import OcrLine, SpreadResult
-from ocr_pipeline.noise_filter import NOISE_HEAD_PHRASES, filter_note, noise_rule
+from ocr_pipeline.noise_filter import filter_note, noise_rule
 
 
 def make_header(config: PipelineConfig) -> str:
@@ -29,9 +30,13 @@ def make_header(config: PipelineConfig) -> str:
     lines.append("  - ocr")
     if config.source:
         lines.append(f"source: {config.source}")
+    split = (
+        "spreads split left/right"
+        if config.pages_per_scan == 2
+        else "one page per scan"
+    )
     lines.append(
-        f"ocr: tesseract ({config.lang}, {config.dpi} DPI, spreads split "
-        "left/right, noise-filtered)"
+        f"ocr: tesseract ({config.lang}, {config.dpi} DPI, {split}, noise-filtered)"
     )
     lines.append(f"ocr-date: {today}")
     lines.append("---\n")
@@ -39,9 +44,13 @@ def make_header(config: PipelineConfig) -> str:
         lines.append(f"# {title}\n")
     if config.author:
         lines.append(f"*{config.author}*\n")
+    pages = (
+        "Each PDF page holds two book\npages, read left-then-right;"
+        if config.pages_per_scan == 2
+        else "Each PDF page holds one book\npage;"
+    )
     lines.append(
-        "*Machine-OCR of a scanned copy. Each PDF page holds two book\n"
-        "pages, read left-then-right; the `## Spread N` headings map to\n"
+        f"*Machine-OCR of a scanned copy. {pages} the `## Spread N` headings map to\n"
         "the source PDF pages. Running heads and page numbers are stripped\n"
         "automatically; expect residual OCR noise — verify quotations\n"
         "against the original before citing.*\n"
@@ -135,12 +144,12 @@ def _spreads(lines: Iterable[str]) -> list[int | None]:
     return out
 
 
-def _reason(text: str, extra_heads: Sequence[str]) -> tuple[str, str | None]:
+def _reason(text: str, rules: Rules | None) -> tuple[str, str | None]:
     """What removed a line, and by which rule. Only a collapsed blank line is
     empty: the noise rules never match one."""
     if text == "":
         return "collapse_blanks", None
-    return "noise_filter", noise_rule(text.strip(), NOISE_HEAD_PHRASES + [*extra_heads])
+    return "noise_filter", noise_rule(text.strip(), rules or default_rules())
 
 
 def line_records(draft: Sequence[_DraftLine]) -> list[LineRecord]:
@@ -164,7 +173,7 @@ def line_records(draft: Sequence[_DraftLine]) -> list[LineRecord]:
 def mark_filtered(
     records: list[LineRecord],
     removed: Iterable[tuple[int, str]],
-    extra_heads: Sequence[str] = (),
+    rules: Rules | None = None,
 ) -> tuple[list[LineRecord], list[RemovedLine]]:
     """Mark the lines a filter removed, instead of dropping them. `removed`
     numbers the lines of the note as it was before that filter, i.e. the
@@ -173,7 +182,7 @@ def mark_filtered(
     kept = [r for r in records if r["status"] == "kept"]
     marked: dict[int, LineRecord] = {}
     for n, text in removed:
-        by, rule = _reason(text, extra_heads)
+        by, rule = _reason(text, rules)
         record = kept[n - 1]
         marked[record["line"]] = {
             **record,
@@ -207,12 +216,10 @@ def assemble_note(
         draft_lines += _spread_lines(ocr_results[p])
     note, removed = filter_note(
         "\n".join(parts),
-        config.extra_heads,
+        config.rules,
         remove_blank_lines=config.remove_blank_lines,
     )
-    records, entries = mark_filtered(
-        line_records(draft_lines), removed, config.extra_heads
-    )
+    records, entries = mark_filtered(line_records(draft_lines), removed, config.rules)
     return note, entries, records
 
 
@@ -224,13 +231,13 @@ def removal_record(text: str, removed: list[tuple[int, str]]) -> list[RemovedLin
 
 
 def with_details(
-    removed: list[RemovedLine], extra_heads: Sequence[str] = ()
+    removed: list[RemovedLine], rules: Rules | None = None
 ) -> list[RemovedLine]:
     """Add what removed each line. For a note without a matching
     `.lines.json`, so there's no score."""
     out: list[RemovedLine] = []
     for entry in removed:
-        by, rule = _reason(str(entry["text"]), extra_heads)
+        by, rule = _reason(str(entry["text"]), rules)
         out.append({**entry, "by": by, "rule": rule, "score": None})
     return out
 
