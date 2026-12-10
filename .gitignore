@@ -17,6 +17,8 @@ build/
 
 # Pipeline inputs / outputs (scans are large and copyrighted)
 *.pdf
+# ...except the committed public-domain sample (samples/<book>/pages.pdf)
+!samples/**/*.pdf
 data/work/
 data/gold/
 work/

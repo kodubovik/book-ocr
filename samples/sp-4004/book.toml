@@ -1,0 +1,29 @@
+# Sample book: three pages of "Astronautics and Aeronautics, 1963"
+# (NASA SP-4004, 1964), a US government work in the public domain.
+# PDF page 1 = book page 187, 2 = 364, 3 = 444. Run from the repository root.
+id = "sp-4004-sample"
+title = "Astronautics and Aeronautics, 1963: Chronology on Science, Technology, and Policy"
+author = "NASA Historical Staff, Office of Policy Planning"
+source = "NASA SP-4004 (1964), pages 187, 364 and 444; US government work"
+lang = "eng"
+pdf = "samples/sp-4004/pages.pdf"
+pages_per_scan = 1
+gold_dir = "samples/sp-4004/gold"
+
+# Left-hand pages: "444 ASTRONAUTICS AND AERONAUTICS, 1963". The default
+# pattern allows only capitals after the page number, so the year breaks it;
+# this one also allows digits, ":" and ";".
+[rules.page_number_head]
+pattern = '^\d{1,3} [A-Z][A-Z0-9 ,.:;]{2,}$'
+
+# Right-hand pages: "ASTRONAUTICS AND AERONAUTICS, 1963 187", with the OCR
+# variants seen across the whole book.
+[rules.running_head_with_page]
+heads = [
+    "ASTRONAUTICS AND AERONAUTICS, 1963",
+    "ASTRONAUTICS AND AERONAUTICS, 1963:",
+    "ASTRONAUTICS AND AERONAUTICS, 1963.",
+    "ASTRONAUTICS AND AERONAUTICS, 1963,",
+    "ASTRONAUTICS AND AERONAUTICS, 1963)",
+    "ASTRONAUTICS AND AERONAUTICS, 1963;",
+]
