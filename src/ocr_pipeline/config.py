@@ -96,11 +96,19 @@ class FilterOnlyConfig(BaseConfig):
     dry_run: bool = False
 
 
+def _existing_lines_json(v: Path | None) -> Path | None:
+    if v is not None and not v.is_file():
+        raise ValueError(f"rules run's lines file ({v}) does not exist")
+    return v
+
+
 class EvalConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     note: ResolvedPath
     gold_dir: ResolvedPath
+    # a rules run's .lines.json: its removals on gold spreads count as noise
+    full_noise_from: ResolvedPath | None = None
 
     @field_validator("note", mode="after")
     @classmethod
@@ -115,6 +123,11 @@ class EvalConfig(BaseModel):
         if not v.is_dir():
             raise ValueError(f"gold directory ({v}) does not exist")
         return v
+
+    @field_validator("full_noise_from", mode="after")
+    @classmethod
+    def validate_full_noise_from(cls, v: Path | None) -> Path | None:
+        return _existing_lines_json(v)
 
 
 class LlmEvalConfig(BaseModel):
@@ -134,6 +147,7 @@ class LlmEvalConfig(BaseModel):
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
     kept: bool = False
+    full_noise_from: ResolvedPath | None = None  # as in EvalConfig; with kept
     # None: no gold (neither --gold-dir nor a book's gold_dir): no gold metrics
     gold_dir: ResolvedPath | None = None
     out_dir: ResolvedPath = Path("data/work/llm_runs")
@@ -144,6 +158,17 @@ class LlmEvalConfig(BaseModel):
         if not v.is_file():
             raise ValueError(f"note ({v}) does not exist")
         return v
+
+    @field_validator("full_noise_from", mode="after")
+    @classmethod
+    def validate_full_noise_from(cls, v: Path | None) -> Path | None:
+        return _existing_lines_json(v)
+
+    @model_validator(mode="after")
+    def full_noise_needs_kept(self) -> Self:
+        if self.full_noise_from is not None and not self.kept:
+            raise ValueError("--full-noise-from scores kept-line runs: add --kept")
+        return self
 
 
 class AuditConfig(BaseModel):

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ocr_pipeline.assemble import LineRecord
+from ocr_pipeline.evaluate import rules_noise, with_rules_noise
 from ocr_pipeline.llm.client import UsageLog
 from ocr_pipeline.llm.models import (
     Accepted,
@@ -187,18 +188,25 @@ class GoldSpread:
     wrongly_removed: frozenset[str]
 
 
-def load_gold(gold_dir: Path | None) -> dict[int, GoldSpread]:
+def load_gold(
+    gold_dir: Path | None, full_noise_from: Path | None = None
+) -> dict[int, GoldSpread]:
     """`missed_noise` and `wrongly_removed` from every
-    `spread_NNN.labels.json` in `gold_dir`; `{}` when there's none."""
+    `spread_NNN.labels.json` in `gold_dir`; `{}` when there's none. With
+    `full_noise_from` (a rules run's `.lines.json`), the lines its filter
+    removed on a gold spread count as noise too (evaluate.rules_noise)."""
     gold: dict[int, GoldSpread] = {}
     if gold_dir is None:
         return gold
+    extra = rules_noise(full_noise_from) if full_noise_from else {}
     for path in sorted(gold_dir.glob("spread_*.labels.json")):
         data = json.loads(path.read_text())
-        gold[data["spread"]] = GoldSpread(
-            tuple(data.get("missed_noise", [])),
-            frozenset(data.get("wrongly_removed", [])),
-        )
+        spread = data["spread"]
+        missed = data.get("missed_noise", [])
+        wrongly = data.get("wrongly_removed", [])
+        if spread in extra:
+            missed = with_rules_noise(missed, wrongly, extra[spread])
+        gold[spread] = GoldSpread(tuple(missed), frozenset(wrongly))
     return gold
 
 

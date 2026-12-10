@@ -218,6 +218,12 @@ def _prepare_args() -> argparse.ArgumentParser:
         help="directory with spread_NNN.md (+ .labels.json) files;"
         " default: the book file's `gold_dir`",
     )
+    eval_pipeline.add_argument(
+        "--full-noise-from",
+        metavar="LINES_JSON",
+        help="a rules run's .lines.json: the lines its filter removed on the gold"
+        " spreads count as noise too (to score a run with the rules off)",
+    )
     _add_book(eval_pipeline)
 
     llm_eval = sub.add_parser(
@@ -246,6 +252,11 @@ def _prepare_args() -> argparse.ArgumentParser:
         help="judge suspicious kept lines (from .lines.json) instead of removed ones",
     )
     llm_eval.add_argument("--limit", type=int, help="only the first N batches")
+    llm_eval.add_argument(
+        "--full-noise-from",
+        metavar="LINES_JSON",
+        help="with --kept: a rules run's .lines.json, as for `eval`",
+    )
     llm_eval.add_argument(
         "--gold-dir",
         help="gold labels (default: the book file's gold_dir, else no gold metrics)",
@@ -425,7 +436,7 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
 
 def _eval_pipeline(config: EvalConfig) -> None:
     try:
-        scores = evaluate(config.note, config.gold_dir)
+        scores = evaluate(config.note, config.gold_dir, config.full_noise_from)
     except ValueError as e:
         sys.exit(f"gold error: {e}")
     print(format_report(scores))
@@ -497,7 +508,7 @@ def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
             kept_batches,
             results,
             records,
-            load_gold(config.gold_dir),
+            load_gold(config.gold_dir, config.full_noise_from),
             settings,
             usage,
         )

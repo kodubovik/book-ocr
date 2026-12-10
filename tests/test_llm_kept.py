@@ -305,7 +305,7 @@ def test_llm_eval_kept_end_to_end(
         ["ocr-pipeline", "llm-eval", str(note), "--provider", "deepseek", "--kept",
          "--batch-size", "3", "--decoys-per-batch", "1", "--out-dir", str(out_dir)],
     )  # fmt: skip
-    monkeypatch.setattr(cli, "load_gold", lambda _: GOLD)
+    monkeypatch.setattr(cli, "load_gold", lambda *_: GOLD)
     cli.main()
     out = capsys.readouterr().out
     assert "2 batches" in out

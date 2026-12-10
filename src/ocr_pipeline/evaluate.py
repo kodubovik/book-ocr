@@ -12,6 +12,11 @@ The gold directory holds, per spread N:
                           not scored yet (D-6).
 Other files (e.g. spread_NNN.layout.md) are ignored.
 
+With `full_noise_from` (a rules run's `.lines.json`), the lines that run's
+noise filter removed on each gold spread count as noise labels too: for
+scoring a run with the rules off, whose noise the labels never listed
+(labels name only the noise the rules missed).
+
 Text accuracy is CER/WER (metrics.py). Cleaning accuracy comes from the
 labels and `<note>.removed.json`: every removal not labelled as wrongly
 removed counts as correct.
@@ -19,6 +24,7 @@ removed counts as correct.
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -79,6 +85,33 @@ def load_removals(note_path: Path) -> dict[int, list[str]]:
     return by_spread
 
 
+def rules_noise(lines_json: Path) -> dict[int, list[str]]:
+    """The OCR lines a rules run's noise filter removed, per spread, from its
+    `.lines.json`. Their texts are the OCR text, as a run with the rules off
+    shows them. Collapsed blank lines aren't noise and are left out."""
+    by_spread: dict[int, list[str]] = {}
+    for r in json.loads(lines_json.read_text())["lines"]:
+        if (
+            r["status"] == "filtered"
+            and r["by"] == "noise_filter"
+            and r["ocr"]
+            and r["spread"] is not None
+            and r["text"].strip()
+        ):
+            by_spread.setdefault(r["spread"], []).append(r["text"])
+    return by_spread
+
+
+def with_rules_noise(
+    missed: list[str], wrongly: Iterable[str], extra: list[str]
+) -> list[str]:
+    """`missed` plus the `extra` noise lines, except real lines the rules
+    removed (`wrongly`) and lines already labelled; each line once."""
+    skip = {line.strip() for line in [*missed, *wrongly]}
+    new = [line for line in extra if line.strip() not in skip]
+    return [*missed, *dict.fromkeys(new)]
+
+
 def score_spread(
     spread: int,
     output: str,
@@ -120,17 +153,23 @@ def score_spread(
         chars=char_errors(output, gold),
         words=word_errors(output, gold),
         removed=len(removed),
-        wrongly_removed=len(wrongly),
+        # only labels the removal record has: a run that didn't remove the
+        # line (e.g. one with the rules off) didn't remove it wrongly
+        wrongly_removed=sum(line in removed for line in wrongly),
         missed_noise=len(still_missed),
         warnings=tuple(warnings),
     )
 
 
-def evaluate(note_path: Path, gold_dir: Path) -> list[SpreadScore]:
+def evaluate(
+    note_path: Path, gold_dir: Path, full_noise_from: Path | None = None
+) -> list[SpreadScore]:
     """Score every spread that has gold. Raises ValueError for problems in
-    the gold or labels, so a broken gold file never turns into a score."""
+    the gold or labels, so a broken gold file never turns into a score.
+    `full_noise_from`: see the module docstring."""
     spreads = split_spreads(note_path.read_text())
     removals = load_removals(note_path)
+    extra = rules_noise(full_noise_from) if full_noise_from else {}
     scores = []
     for gold_path in sorted(gold_dir.iterdir()):
         m = _GOLD_FILE.match(gold_path.name)
@@ -140,6 +179,12 @@ def evaluate(note_path: Path, gold_dir: Path) -> list[SpreadScore]:
         if spread not in spreads:
             raise ValueError(f"{gold_path.name}: spread {spread} is not in the note")
         labels = _load_labels(gold_path.with_suffix(".labels.json"), spread)
+        if spread in extra:
+            labels["missed_noise"] = with_rules_noise(
+                labels.get("missed_noise", []),
+                labels.get("wrongly_removed", []),
+                extra[spread],
+            )
         try:
             score = score_spread(
                 spread,
