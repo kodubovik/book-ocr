@@ -44,3 +44,6 @@ test-books.md
 # Book configs are local (a real book's heads, PDF path); only the example is committed
 config/*.toml
 !config/example.toml
+
+# Private working docs: dated evaluation log, target-vs-as-built (public versions in docs/)
+notes/

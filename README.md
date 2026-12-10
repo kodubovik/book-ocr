@@ -15,13 +15,13 @@ See `CLAUDE.md` for how the work is split between hand-written code (Layer 1)
 and AI-generated code (Layer 2). The structural decisions follow the Obsidian
 note *Python Project Structure & Decisions*.
 
-This README holds architecture and key decisions only. How the code compares
-with the target design in the vault (layers → modules, data path, prioritised
-gaps) is in [`docs/architecture.md`](docs/architecture.md). How the output is
-scored against hand-corrected text, and the results, are in
-[`docs/evaluation.md`](docs/evaluation.md). Day-to-day tracking
-(review findings, next steps, baseline numbers, log) lives in the gitignored
-local file `review.md`.
+This README holds architecture and key decisions only. How the pipeline is
+built is in [`docs/architecture.md`](docs/architecture.md); how the output is
+scored against hand-corrected text, and the current results, are in
+[`docs/evaluation.md`](docs/evaluation.md). Both show the current state and
+change at a release. Their working versions (target design vs. as-built,
+the dated evaluation log) are local and gitignored, in `notes/`, as is
+day-to-day tracking (`review.md`).
 
 ## Setup
 
@@ -137,8 +137,8 @@ src/ocr_pipeline/
 legacy/
 └── ocr-book-pipeline.py   original single-file script, kept for reference
 docs/
-├── architecture.md        target design vs. as-built, prioritised gaps
-└── evaluation.md          harness method, gold rules, dated results
+├── architecture.md        pipeline, modules, noise rules, LLM boundary, audit graph
+└── evaluation.md          method, gold rules, current results per book
 tests/
 ├── conftest.py            shared fixtures (fake `run`, config factory)
 ├── fixtures/              sample tesseract TSV
