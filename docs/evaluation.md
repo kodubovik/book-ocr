@@ -90,6 +90,30 @@ On the gold pages the model caught every noise line it was shown and
 called no real line noise. Outside them it called some real text noise,
 which is why nothing is removed without a person.
 
+### Rules vs model (first book)
+
+How much comes from the rules, and how much from the model? The book was
+OCR'd again with the removal rules off and the same suspicious lines sent
+to the model. Recall counts all 34 noise lines on the gold pages,
+including those the rules remove.
+
+| Measure | Rules + model | Model only |
+| ------- | ------------- | ---------- |
+| Recall on the gold pages | **94.1%** (32 of 34) | 82.4% (28 of 34) |
+| Real lines on the gold pages judged noise | 0 | 0 |
+| Lines judged noise (each one a question for the person) | 68 | 209 |
+| Tokens, whole book | about 103,000 | about 115,000 |
+
+- **The model agrees with the rules:** of the 139 rule removals it was
+  shown, it judged 137 noise.
+- **But 98 of the 237 rule removals never reach it.** Running heads and
+  page numbers OCR cleanly, so they don't look suspicious. Five of the six
+  lines the model-only run missed on gold are of this kind.
+- **They catch different noise.** The rules remove the regular kind (heads,
+  page numbers) cheaply and with certainty; the model catches garble that no
+  text rule can remove safely. Without the rules, recall drops 12 points and
+  the person has three times as many lines to review.
+
 ## Limits
 
 - Few gold pages: 3 and 4 per book, with 34 and 4 noise lines. The numbers
@@ -98,5 +122,9 @@ which is why nothing is removed without a person.
   results show what a book config can do, not how rules do on unseen books.
 - Precision outside the gold pages is checked by hand, not measured.
 - One OCR engine (tesseract), one model for triage; the LLM triage and
-  review have been run on the first book only.
+  review have been run on the first book only. On the second book the
+  suspicious-line selection picks about a quarter of all lines (table rows,
+  and clean lines with one unsure word) and almost none of the noise, so a
+  model run there would measure the selection, not the model; reworking
+  the selection is the next step.
 - No OCR correction yet: misread words in kept lines stay as read.
