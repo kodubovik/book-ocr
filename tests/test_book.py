@@ -19,6 +19,7 @@ from ocr_pipeline.book import (
     load_book,
     to_toml,
 )
+from ocr_pipeline.config import AuditConfig, LlmEvalConfig
 from ocr_pipeline.noise_filter import cleanup_note, noise_rule
 
 RULE_NAMES = list(Rules.model_fields)
@@ -192,6 +193,32 @@ def test_a_book_without_gold_means_no_gold(tmp_path: Path) -> None:
     path = _book(tmp_path, 'title = "No gold"\n')
     assert cli._with_book(ap, "audit", _data(book=str(path)))["gold_dir"] is None
     assert "gold_dir" not in cli._with_book(ap, "audit", {})
+
+
+def test_gold_comes_only_from_the_book_or_a_path(tmp_path: Path) -> None:
+    """BK-1: no data/gold default; a gold folder holds one book's gold."""
+    assert LlmEvalConfig.model_fields["gold_dir"].default is None
+    assert AuditConfig.model_fields["gold_dir"].default is None
+
+
+@pytest.mark.parametrize("book", [None, 'title = "No gold"\n'])
+def test_eval_without_gold_is_one_plain_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], book: str | None
+) -> None:
+    ap = cli._prepare_args()
+    flags = _data(book=str(_book(tmp_path, book)) if book else None)
+    with pytest.raises(SystemExit):
+        cli._with_book(ap, "eval", flags)
+    err = capsys.readouterr().err
+    assert "eval needs gold: pass --book <file> with gold_dir, or a gold folder" in err
+
+
+def test_eval_takes_a_gold_folder_or_the_books(tmp_path: Path) -> None:
+    ap = cli._prepare_args()
+    assert cli._with_book(ap, "eval", _data(gold_dir="g"))["gold_dir"] == "g"
+    with_gold = _book(tmp_path, 'gold_dir = "gold/x"\n')
+    data = cli._with_book(ap, "eval", _data(book=str(with_gold)))
+    assert data["gold_dir"] == (Path.cwd() / "gold/x").resolve()
 
 
 def test_config_command_prints_the_rules(capsys: pytest.CaptureFixture[str]) -> None:

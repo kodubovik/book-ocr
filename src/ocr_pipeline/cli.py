@@ -19,7 +19,9 @@ Other modes:
   ocr-pipeline config --book config/my-book.toml   # every rule in effect
   ocr-pipeline filter note.md --dry-run   # preview
   ocr-pipeline filter note.md             # clean in place
-  ocr-pipeline eval note.md data/gold/    # score against hand-corrected gold
+  ocr-pipeline eval note.md --book config/my-book.toml   # gold from the book file
+  ocr-pipeline eval note.md data/gold/my-book/   # or a gold folder: score
+                                                  # against hand-corrected gold
   ocr-pipeline llm-eval note.md --provider deepseek --limit 2
   ocr-pipeline llm-eval note.md --provider deepseek --kept
                                           # a model judges the removed lines
@@ -244,7 +246,7 @@ def _prepare_args() -> argparse.ArgumentParser:
     llm_eval.add_argument("--limit", type=int, help="only the first N batches")
     llm_eval.add_argument(
         "--gold-dir",
-        help="gold labels (default: the book file's, else data/gold)",
+        help="gold labels (default: the book file's gold_dir, else no gold metrics)",
     )
     _add_book(llm_eval)
     llm_eval.add_argument(
@@ -270,7 +272,7 @@ def _prepare_args() -> argparse.ArgumentParser:
     audit_cmd.add_argument("--limit", type=int, help="only the first N batches")
     audit_cmd.add_argument(
         "--gold-dir",
-        help="gold labels (default: the book file's, else data/gold)",
+        help="gold labels (default: the book file's gold_dir, else no gold metrics)",
     )
     _add_book(audit_cmd)
     audit_cmd.add_argument(
@@ -343,6 +345,8 @@ def _with_book(
         out.setdefault("gold_dir", book.gold_dir)  # None: the book has no gold
     if has_book and command == "eval" and book.gold_dir is not None:
         out.setdefault("gold_dir", book.gold_dir)
+    if command == "eval" and out.get("gold_dir") is None:
+        ap.error("eval needs gold: pass --book <file> with gold_dir, or a gold folder")
     return out
 
 

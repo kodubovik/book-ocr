@@ -134,8 +134,8 @@ class LlmEvalConfig(BaseModel):
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
     kept: bool = False
-    # None: no gold (a --book without gold_dir); no labels, no gold metrics
-    gold_dir: ResolvedPath | None = Path("data/gold")
+    # None: no gold (neither --gold-dir nor a book's gold_dir): no gold metrics
+    gold_dir: ResolvedPath | None = None
     out_dir: ResolvedPath = Path("data/work/llm_runs")
 
     @field_validator("note", mode="after")
@@ -161,7 +161,7 @@ class AuditConfig(BaseModel):
     decoys_per_batch: int = Field(default=3, ge=0)
     seed: int = 0
     limit: int | None = Field(default=None, ge=1)
-    gold_dir: ResolvedPath | None = Path("data/gold")  # None: no gold
+    gold_dir: ResolvedPath | None = None  # None: no gold, no gold metrics
     out_dir: ResolvedPath = Path("data/work/llm_runs")
     from_run: ResolvedPath | None = None
     resume: str | None = None
