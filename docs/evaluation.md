@@ -8,10 +8,12 @@ results so far. Design decisions live in the [README](../README.md)
 ## How to run
 
 ```bash
-uv run ocr-pipeline eval out/package.md data/gold/
+uv run ocr-pipeline eval out/maturana/package.md --book config/maturana.toml
+uv run ocr-pipeline eval out/maturana/package.md data/gold/maturana/
 ```
 
-It reads the note, its removal record (`out/package.removed.json`) and every
+Gold belongs to one book, so it comes from the book file's `gold_dir` or
+from a folder you name; there's no default. It reads the note, its removal record (`out/package.removed.json`) and every
 `spread_NNN.md` in the gold directory, and prints one row per spread plus a
 pooled total. A broken gold or labels file is an error, not a score; labels
 that match nothing in the note are printed as warnings.
@@ -37,7 +39,7 @@ uv run ocr-pipeline llm-eval out/package.md --provider deepseek --kept
 
 ## Method
 
-**Gold text** (`data/gold/spread_NNN.md`, local only because the book is
+**Gold text** (`data/gold/<book>/spread_NNN.md`, local only because the book is
 copyrighted): the text the final note *should* contain for one spread,
 corrected by hand against the scan.
 
@@ -85,6 +87,8 @@ for prose. See the open design questions in the README.
 
 ## Sample
 
+### Autopoiesis and Cognition
+
 Three spreads of *Autopoiesis and Cognition* (Maturana & Varela, 1980),
 85 spreads in total:
 
@@ -94,12 +98,75 @@ Three spreads of *Autopoiesis and Cognition* (Maturana & Varela, 1980),
 | 16 | A dedication and a table of contents | 164 |
 | 41 | Clean prose: the best case | 908 |
 
+### History of Military Mobilization (second book, G2)
+
+*History of Military Mobilization in the United States Army, 1775-1945*
+(Kreidberg & Henry, 1955), a US Army publication, public domain as far as
+can be checked. 744 PDF pages, one book page per scan; a different layout
+from the first book: footnotes, tables and charts, chapter titles as recto
+running heads. Gold pages were drawn at random (seed 20261209), one per
+page type, from body pages 42-720:
+
+| Page | Type | Noise lines in the gold labels |
+| ---- | ---- | ------------------------------ |
+| 299 | Table | 0 |
+| 330 | Chapter opening | 0 |
+| 510 | Plain text | 1 (running head) |
+| 615 | Footnotes | 1 (running head) |
+
 ## Results
 
-The note is the 2026-10-15 run of the whole book (tesseract `eng`, 300 DPI,
+Sections up to 2026-12-07 are on the first book. The note there is the 2026-10-15 run of the whole book (tesseract `eng`, 300 DPI,
 `--psm 6`, spreads split into halves, noise-filtered), re-run on 2026-11-26
 with the same text to add `lines.json`. Each new row is added on top and is
 never edited, so the table shows the history.
+
+### 2026-12-10: second book, generic rules vs book heads (G2)
+
+Do the generic rules work on a book they weren't written for, and what does
+the book file add? Kreidberg & Henry, tesseract `eng`, 300 DPI, one page per
+scan, whole book (744 pages, 0 failed, 9.5 min).
+
+- **Run 1 (2026-12-09):** the packaged default rules only (book file with
+  metadata and `gold_dir`, no heads).
+- **Run 2 (2026-12-10):** run 1's note re-filtered with 26 recto running heads
+  in the book file (`ocr-pipeline filter --book`; no new OCR). The heads were
+  read off page tops across the whole book, OCR variants included
+  (`WORLD WAR |`), not off the gold pages. Each matches only at a page top:
+  327 lines, none in body text.
+
+| Measure | Run 1: default rules | Run 2: + book heads |
+| ------- | -------------------- | ------------------- |
+| Lines removed by rules, whole book | 1,444 | 1,771 (+327 `running_head_with_page`) |
+| Recall on the gold pages | 50.0% (2 of 4) | **100%** (4 of 4) |
+| Precision on the gold pages | 100% | 100% |
+| CER / WER, pooled | 8.0% / 6.9% | 7.3% / 6.3% |
+| CER per page (299 / 330 / 510 / 615) | 35.4 / 0.5 / 1.5 / 1.9% | 35.4 / 0.5 / 0.1 / 0.6% |
+
+Run 1's removals by rule: `short_fragment` 928, `page_number_head` 342,
+`symbols` 120, `short_caps` 36, `caps_garble` 8, `roman_page_number` 6,
+`head_with_page_marker` 4.
+
+What it says:
+
+- **The generic rules carry over.** With no book-specific setting, they
+  caught the verso head (`280 HISTORY OF MILITARY MOBILIZATION`, 342 times)
+  and the bare page numbers, with no real line removed on the gold pages.
+- **What they can't know is the chapter titles.** Those are the recto heads,
+  so run 1 kept 327 of them. A list of 26 phrases in the book file
+  removed them all, which is the job the book config was built for
+  (README decision 41).
+- **The table page's CER is the gold's format, not the OCR.** Page 299
+  scores 35.4% in both runs: tesseract reads the dot leaders between table
+  cells, which the gold rules leave out. Its noise recall is 100%.
+
+**Limits:** four gold pages with 4 noise lines, two of them running heads;
+the recall jump is the heads, measured on few lines. The heads were taken
+from this note, so run 2 shows what a book file can do with a little
+reading, not how a rule does on unseen pages. `short_fragment` also removed
+real table and chart words elsewhere in the book (`Training`, `1918`, about
+70 bare numbers, by eye); the table gold page had none, so precision outside
+the gold is unmeasured.
 
 ### 2026-12-07: human review of the kept-line verdicts (M3-3)
 
