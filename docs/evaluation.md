@@ -35,6 +35,8 @@ prints one row per page plus a pooled total.
 - Tables: one row per line, cells in reading order separated by single
   spaces; dot leaders and rules between cells are left out.
 - Numbers as printed (`8, 327` keeps the book's space).
+- Printed bullets are written `•`.
+- Small caps are written in full caps (`NASA`): plain text has no small caps.
 
 ## Books
 
@@ -42,8 +44,12 @@ prints one row per page plus a pooled total.
 | ---- | ---- | ---------- |
 | *Autopoiesis and Cognition* (Maturana & Varela, 1980) | 85 scans, two book pages per scan; prose, a figure, a poem, a table of contents | 3: figure page, table of contents, plain prose |
 | *History of Military Mobilization in the United States Army, 1775-1945* (Kreidberg & Henry, 1955; US Army, public domain) | 744 scans, one page per scan; footnotes, many tables, chapter titles as running heads | 4, drawn at random, one per page type: table, chapter opening, plain text, footnotes |
+| *Astronautics and Aeronautics, 1963* (NASA Historical Staff, 1964; NASA SP-4004, public domain) | 618 scans, one page per scan; a dense dated chronology, running head with the year | 3, drawn at random: month opening, right-hand page, left-hand page |
 
 The first book is copyrighted, so its gold text isn't in the repository.
+The third book's three gold pages, with their scans and book config, are the
+sample in [`samples/sp-4004/`](../samples/sp-4004/): running it reproduces
+the numbers below.
 
 ## Results
 
@@ -56,6 +62,8 @@ tesseract (`eng`, 300 DPI), whole book, scored on the gold pages.
 | Autopoiesis | default rules + the book's running heads | 3.8% | 10.4% | 100% | 47.1% (16 of 34) |
 | Military Mobilization | default rules only | 8.0% | 6.9% | 100% | 50% (2 of 4) |
 | Military Mobilization | + the book's 26 running heads, + dot-leader cleanup | **0.8%** | **3.4%** | 100% | **100%** (4 of 4) |
+| Astronautics 1963 | default rules only | 1.6% | 3.3% | 100% | 33.3% (1 of 3) |
+| Astronautics 1963 | + the book's running heads | **0.7%** | **2.7%** | 100% | **100%** (3 of 3) |
 
 - The default rules carry over to a book they weren't written for: on the
   second book they removed the page-number heads and bare page numbers with
@@ -65,6 +73,13 @@ tesseract (`eng`, 300 DPI), whole book, scored on the gold pages.
 - Dot leaders in tables (`Delaware. _.._.----------. 55, 277`) were the
   largest error on the table page (CER 35.4%); cutting them out of kept
   lines brings it to 2.5%. A check of the 1,137 changed lines found no prose.
+- On the third book the default page-number rule missed most left-hand heads
+  because the head contains the year (`100 ASTRONAUTICS AND AERONAUTICS,
+  1963`); the book's config widens that rule's pattern, and every match is a
+  page top.
+- The third book's PDF came with its own OCR layer (Acrobat Capture 3.0).
+  On the same gold pages it reads about three times worse than tesseract:
+  WER 9.3% vs 2.7% (CER 2.0% vs 0.7%), running heads left out of both.
 - On the first book most of the missed noise is garble from a figure, which
   text rules can't catch without risking real text.
 
@@ -116,7 +131,7 @@ including those the rules remove.
 
 ## Limits
 
-- Few gold pages: 3 and 4 per book, with 34 and 4 noise lines. The numbers
+- Few gold pages: 3, 4 and 3 per book, with 34, 4 and 3 noise lines. The numbers
   show the direction, not a precise rate.
 - The running-head lists were read off each book's own pages, so the
   results show what a book config can do, not how rules do on unseen books.
