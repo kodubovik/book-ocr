@@ -36,7 +36,7 @@ SAFE_SHORT_WORDS = R.short_fragment.safe_words
         "ix",
         "xiv",
         # 3. page number + ALL-CAPS running head
-        "6 A. N, AUTHOR",
+        "6 A. N. AUTHOR",
         # 4. known head with a page marker
         "INTRODUCTION xiii",
         "xiv INTRODUCTION",
@@ -174,7 +174,7 @@ def test_generated_noise_lines_are_noise(line: str) -> None:
         "and",
         "ok",
         # caps-heavy but genuine content
-        "Some University A. B. EDITOR",
+        "Harbour University JANE Q. EDITOR",
         "P.O. Box 17, 3300 AA Dordrecht",
         # a table-of-contents row and a bare head without a page marker
         "IV. CHAPTER ONE, THE START 15",
@@ -250,7 +250,7 @@ real_line = st.sampled_from(
         "A complete sentence, with commas.",
         "He said.",
         "and",
-        "Some University A. B. EDITOR",
+        "Harbour University JANE Q. EDITOR",
         "IV. CHAPTER ONE, THE START 15",
         "INTRODUCTION",
         "## Spread 3",

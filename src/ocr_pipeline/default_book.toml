@@ -26,7 +26,7 @@ pattern = '^[^A-Za-z0-9]{1,8}$'
 enabled = true
 pattern = '^[ivxl]{2,8}$'
 
-# 3. Page number + ALL-CAPS running head: "6 A. N, AUTHOR"
+# 3. Page number + ALL-CAPS running head: "6 A. N. AUTHOR"
 [rules.page_number_head]
 enabled = true
 pattern = '^\d{1,3} [A-Z][A-Z ,.]{2,}$'
@@ -50,9 +50,9 @@ phrases = [
 ]
 
 # 5. A known running head + its page number on the same line:
-#    "CHAPTER TITLE ONE 9". A junk prefix matching `junk_prefix`
-#    is tolerated: "i CHAPTER TITLE FOUR 79". A table-of-
-#    contents row ("IV. CHAPTER TITLE TWO 15") isn't matched.
+#    "CHAPTER TITLE 9". A junk prefix matching `junk_prefix`
+#    is tolerated: "i CHAPTER TITLE 79". A table-of-
+#    contents row ("IV. CHAPTER TITLE 15") isn't matched.
 #    Running heads are book-specific, so the default list is empty; book
 #    files ADD to `heads`.
 [rules.running_head_with_page]
@@ -97,12 +97,12 @@ max_length = 4
 
 # 9. Dot leaders in table and contents rows: the run of . _ - between a word
 #    and the first number ("Region A. _.._.----------. 55, 277",
-#    "The Civil War____.-.-.--- 87"). NOT a removal: the matched run is
+#    "Chapter Two____.-.-.--- 87"). NOT a removal: the matched run is
 #    replaced by one space and the line stays; `.lines.json` keeps the OCR
 #    text, the note shows the cleaned one. In a line `pattern` changed,
 #    `separator` (a "|" tesseract reads off a table rule) becomes one space.
 #    Starts after a letter and needs 3+ of . _ - in a row, so "etc.. 5",
-#    "p. 12" and a spaced ellipsis before a footnote ("defense. . . 2") stay.
+#    "p. 12" and a spaced ellipsis before a footnote ("the end. . . 2") stay.
 [rules.dot_leaders]
 enabled = true
 pattern = '(?<=[A-Za-z])\s*(?:[._\-]\s*)*[._\-]{3,}(?:[._\-]\s*)*[|;]*\s*(?=\|?\s*\d)'

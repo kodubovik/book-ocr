@@ -1,5 +1,5 @@
 """Rule 9, `dot_leaders`: cut the dot leaders out of kept table and contents
-rows (G2, 2026-12-10). Your decisions: per book like every rule, on in the
+rows. Your decisions: per book like every rule, on in the
 default; `.lines.json` keeps the OCR text; "|" separators go too, only in
 the lines the rule changed."""
 
@@ -30,21 +30,21 @@ def _off(rules: Rules) -> Rules:
     )
 
 
-# made-up lines in the shape of real OCR output
+# OCR-like table and contents rows (made up, in the shapes tesseract gives)
 @pytest.mark.parametrize(
     ("raw", "clean"),
     [
         ("Region A. _.._.----------. 55, 277 39, 599", "Region A 55, 277 39, 599"),
-        ("Region B___.__--.---.-----. 209, 248", "Region B 209, 248"),
+        ("Northern___.__--.---.-----. 209, 248", "Northern 209, 248"),
         (
-            "Chapter Title Nine________-__-_-----_------ 59",
-            "Chapter Title Nine 59",
+            "Closing Chapter________-__-_-----_------ 59",
+            "Closing Chapter 59",
         ),
         # "|" goes in a line the rule changed (decision 3)
-        ("Region C.____.-.--.-----.-.| 1,574, 877", "Region C 1,574, 877"),
+        ("Western.____.-.--.-----.-.| 1,574, 877", "Western 1,574, 877"),
         (
-            "Region D__............-.----.| 1,389,474 | 1, 003, 664 | 403, 600",
-            "Region D 1,389,474 1, 003, 664 403, 600",
+            "Eastern__............-.----.| 1,389,474 | 1, 003, 664 | 403, 600",
+            "Eastern 1,389,474 1, 003, 664 403, 600",
         ),
     ],
 )
@@ -57,14 +57,14 @@ def test_leaders_are_cut_out(raw: str, clean: str) -> None:
     [
         "Ibid., p. 12.",  # one dot before a number
         "see the list, etc.. 5 more",  # two dots: under the 3 the rule needs
-        # a quotation's spaced ellipsis + footnote number (made up)
-        "and every claim. . . 2",
-        "in 1917--1918 the Army",  # no letter right before the run
+        # a quotation's spaced ellipsis + footnote number
+        "to the very end. . . 2",
+        "in 1960--1961 the firm",  # no letter right before the run
         "a | b 12",  # "|" stays in a line the rule didn't change
         "--- 12",  # no word before it
-        "## Spread 299",  # Markdown-structural
+        "## Spread 12",  # Markdown-structural
         "* Region A. _.._.----------. 55",  # Markdown-structural
-        "The Army grew from 200,000 to 4,000,000 men in 1918.",
+        "Sales grew from 200,000 to 4,000,000 units in 1961.",
     ],
 )
 def test_other_lines_stay_as_they_are(line: str) -> None:
@@ -72,8 +72,8 @@ def test_other_lines_stay_as_they_are(line: str) -> None:
 
 
 def test_switched_off_it_changes_nothing() -> None:
-    assert clean_line("Region B___.__--.---.-----. 209", _off(RULES)) == (
-        "Region B___.__--.---.-----. 209"
+    assert clean_line("Northern___.__--.---.-----. 209", _off(RULES)) == (
+        "Northern___.__--.---.-----. 209"
     )
 
 
@@ -88,7 +88,7 @@ def test_it_is_in_the_default_and_a_book_file_can_switch_it_off(
 
 # --- .lines.json keeps the OCR text (decision 2) ------------------------------
 
-RAW = "Region B___.__--.---.-----. 209, 248"
+RAW = "Northern___.__--.---.-----. 209, 248"
 
 
 def _records(*texts: str) -> list:  # type: ignore[type-arg]
@@ -96,12 +96,12 @@ def _records(*texts: str) -> list:  # type: ignore[type-arg]
 
 
 def test_the_record_keeps_the_ocr_text_and_the_note_shows_the_clean_one() -> None:
-    records, n = mark_cleaned(_records("Region B", RAW))
+    records, n = mark_cleaned(_records("Northern", RAW))
     assert n == 1
     assert records[1]["text"] == RAW
-    assert records[1]["clean"] == "Region B 209, 248"
+    assert records[1]["clean"] == "Northern 209, 248"
     assert "clean" not in records[0]
-    assert render(records) == "Region B\nRegion B 209, 248"
+    assert render(records) == "Northern\nNorthern 209, 248"
 
 
 def test_only_kept_ocr_lines_are_cleaned() -> None:
@@ -127,12 +127,12 @@ def test_filter_cleans_the_note_keeps_lines_json_raw_and_is_stable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     note = tmp_path / "note.md"
-    records = _records("Table 33.", RAW)
+    records = _records("Table 3.", RAW)
     note.write_text(render(records))
     write_lines(note, records)
     _filter(note, monkeypatch)
-    assert note.read_text() == "Table 33.\nRegion B 209, 248"
-    assert [r["text"] for r in read_lines(note)] == ["Table 33.", RAW]
+    assert note.read_text() == "Table 3.\nNorthern 209, 248"
+    assert [r["text"] for r in read_lines(note)] == ["Table 3.", RAW]
     saved = (note.read_text(), lines_path(note).read_text())
     _filter(note, monkeypatch)  # a second run changes nothing
     assert (note.read_text(), lines_path(note).read_text()) == saved
@@ -142,4 +142,4 @@ def test_a_note_without_lines_json_is_cleaned_in_place_but_not_its_frontmatter()
     None
 ):
     text = f"---\ntitle: {RAW}\n---\n{RAW}"
-    assert clean_lines(text) == (f"---\ntitle: {RAW}\n---\nRegion B 209, 248", 1)
+    assert clean_lines(text) == (f"---\ntitle: {RAW}\n---\nNorthern 209, 248", 1)

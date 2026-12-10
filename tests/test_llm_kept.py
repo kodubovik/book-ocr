@@ -59,15 +59,15 @@ def rec(
     }
 
 
-# Spread 5 as lines.json holds it, with made-up texts.
+# Spread 5 as lines.json holds it, with OCR-like texts.
 RECORDS = [
     rec(1, "", spread=None, ocr=False, score=None),
     rec(2, "## Spread 5", ocr=False, score=None),
     rec(3, "", ocr=False, score=None),
     rec(4, "A va", score=12.0, filtered=True),  # removed by the filter
     rec(5, "*e., :. » * NM", score=0.0),  # noise: score and letter share
-    rec(6, "= t Widgets", score=35.7),  # noise: score only
-    rec(7, "Diagram of the sample network.", score=91.0),
+    rec(6, "= t Compounds", score=35.7),  # noise: score only
+    rec(7, "Representation of the network of parts.", score=91.0),
     rec(8, "4, ; 4 . — |", score=41.6),  # noise: letter share only
     rec(9, "", ocr=False, score=None),
     rec(10, "ae", score=30.0, filtered=True),  # removed by the filter
@@ -104,8 +104,8 @@ def test_suspects_carry_two_note_lines_of_context_each_side() -> None:
         "*e., :. » * NM",
         before=("## Spread 5", ""),
         after=(
-            "= t Widgets",
-            "Diagram of the sample network.",
+            "= t Compounds",
+            "Representation of the network of parts.",
         ),
         score=0.0,
     )
@@ -182,7 +182,7 @@ def test_the_gate_checks_kept_answers_with_the_kept_model() -> None:
 
 # The K-f summary on a gold spread: spread 5 with two labelled missed-noise
 # lines, both selected. Batch 1 is answered, batch 2 is rejected.
-GOLD = {5: GoldSpread(("*e., :. » * NM", "= t Widgets"), frozenset())}
+GOLD = {5: GoldSpread(("*e., :. » * NM", "= t Compounds"), frozenset())}
 
 
 def _batches_and_results(

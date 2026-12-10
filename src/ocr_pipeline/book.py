@@ -63,7 +63,7 @@ class RomanPageNumberRule(_Rule):
 
 
 class PageNumberHeadRule(_Rule):
-    """3. Page number + ALL-CAPS running head: "6 A. N, AUTHOR"."""
+    """3. Page number + ALL-CAPS running head: "6 A. N. AUTHOR"."""
 
     pattern: re.Pattern[str]
 
@@ -86,8 +86,8 @@ class HeadWithPageMarkerRule(_Rule):
 
 class RunningHeadWithPageRule(_Rule):
     """5. A known running head + its page number on the same line:
-    "CHAPTER TITLE ONE 9". A junk prefix matching
-    `junk_prefix` is tolerated ("i CHAPTER TITLE FOUR 79")."""
+    "CHAPTER TITLE 9". A junk prefix matching
+    `junk_prefix` is tolerated ("i CHAPTER TITLE 79")."""
 
     heads: _Words
     junk_prefix: re.Pattern[str]

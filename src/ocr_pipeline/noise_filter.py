@@ -9,8 +9,8 @@ from ocr_pipeline.book import CapsGarbleRule, Rules, default_rules
 def _caps_garble(s: str, rule: CapsGarbleRule) -> bool:
     """Long lines of garbled ALL-CAPS text from page edges/gutter skew, e.g.
     "QRAT BUSSIE LK PTY MERIOR ADMA IVE VOLAN OPRITE DUNER Te".
-    Distinguishing features vs real caps-heavy content ('Some University
-    A. B. EDITOR'): garble has no fully-lowercase word, no structured
+    Distinguishing features vs real caps-heavy content ('Harbour University
+    JANE Q. EDITOR'): garble has no fully-lowercase word, no structured
     punctuation (.,();:—), and ~85% capital letters."""
     if len(s) < rule.min_length or s[-1] in rule.sentence_end:
         return False
@@ -20,7 +20,7 @@ def _caps_garble(s: str, rule: CapsGarbleRule) -> bool:
     if len(tokens) < rule.min_tokens:
         return False
     if any(re.fullmatch(r"[a-z]+", t) for t in tokens):
-        return False  # a real lowercase word: "and", "of", "Some"...
+        return False  # a real lowercase word: "and", "of", "Harbour"...
     if not any(re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) for t in tokens):
         return False  # all-caps lines (part titles, running heads) are
     #                      handled by other rules, not this one
