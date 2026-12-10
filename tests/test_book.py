@@ -23,6 +23,9 @@ from ocr_pipeline.config import AuditConfig, LlmEvalConfig
 from ocr_pipeline.noise_filter import cleanup_note, noise_rule
 
 RULE_NAMES = list(Rules.model_fields)
+# rules 1-8 remove lines; rule 9 (dot_leaders) cleans kept ones
+# (tests/test_dot_leaders.py)
+REMOVAL_RULES = [name for name in RULE_NAMES if name != "dot_leaders"]
 
 # one line each rule catches in the sample book, and nothing earlier does
 CAUGHT_BY = {
@@ -128,7 +131,7 @@ def test_merged_config_prints_as_toml_that_loads_back() -> None:
 # --- switching rules off ------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", RULE_NAMES)
+@pytest.mark.parametrize("name", REMOVAL_RULES)
 def test_a_disabled_rules_line_is_kept(name: str) -> None:
     line = CAUGHT_BY[name]
     assert noise_rule(line, SAMPLE_RULES) == name
@@ -142,7 +145,7 @@ def test_all_rules_off_removes_nothing(lines: list[str]) -> None:
     assert cleanup_note(note, _with_off(SAMPLE_RULES, set(RULE_NAMES))) == (note, [])
 
 
-@given(st.lists(noise_line, max_size=20), st.sets(st.sampled_from(RULE_NAMES)))
+@given(st.lists(noise_line, max_size=20), st.sets(st.sampled_from(REMOVAL_RULES)))
 def test_fewer_rules_never_remove_more(lines: list[str], off: set[str]) -> None:
     note = "\n".join(lines)
     _, removed_all = cleanup_note(note, SAMPLE_RULES)

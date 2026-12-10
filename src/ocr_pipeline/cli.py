@@ -46,9 +46,11 @@ from ocr_pipeline.assemble import (
     StaleLines,
     assemble_note,
     lines_path,
+    mark_cleaned,
     mark_filtered,
     read_lines,
     removal_record,
+    render,
     with_details,
     write_lines,
     write_removal_record,
@@ -88,7 +90,7 @@ from ocr_pipeline.llm.request import (
     load_removed_lines,
 )
 from ocr_pipeline.models import SpreadResult
-from ocr_pipeline.noise_filter import filter_note
+from ocr_pipeline.noise_filter import clean_lines, filter_note
 from ocr_pipeline.ocr import process_page, shape_warning
 from ocr_pipeline.tools import ToolError, check_tools, pdf_page_count, pdf_page_sizes
 
@@ -379,6 +381,9 @@ def _run_pipeline(config: PipelineConfig) -> None:
     failed_msg = f" ({failed} failed to process)" if failed else ""
     print(f"done pages {start}..{end} of {n_pages}{failed_msg} -> {config.out_file}")
     print(f"removed {len(removed)} lines, listed in {record}")
+    cleaned = sum("clean" in r for r in records)
+    if cleaned:
+        print(f"cut dot leaders out of {cleaned} lines (rule dot_leaders)")
     print(f"every line, with its status and score, in {lines_file}")
 
 
@@ -401,6 +406,12 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
                 )
             except StaleLines as e:
                 print(f"warning: {e}. Left it unchanged", file=sys.stderr)
+        if records is not None:
+            # from the OCR text in .lines.json, so a re-run gives the same note
+            records, cleaned = mark_cleaned(records, config.rules)
+            clean = render(records)
+        else:
+            clean, cleaned = clean_lines(clean, config.rules)
         config.file.write_text(clean)
         if records is not None:
             write_lines(config.file, records)
@@ -408,6 +419,8 @@ def _filter_pipeline(config: FilterOnlyConfig) -> None:
         print(
             f"filtered {config.file}: removed {len(removed)} lines, listed in {record}"
         )
+        if cleaned:
+            print(f"dot leaders cut out of {cleaned} lines (rule dot_leaders)")
 
 
 def _eval_pipeline(config: EvalConfig) -> None:

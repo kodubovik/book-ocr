@@ -78,6 +78,39 @@ def is_noise_line(s: str, rules: Rules) -> bool:
     return noise_rule(s, rules) is not None
 
 
+def clean_line(raw: str, rules: Rules) -> str:
+    """`raw` with its dot leaders cut out (rule 9, `dot_leaders`); unchanged
+    when the rule is off or nothing matches. Markdown-structural lines are
+    never touched, as in noise_rule."""
+    rule = rules.dot_leaders
+    if not rule.enabled or raw.lstrip().startswith(("#", "*", "!", "[")):
+        return raw
+    clean = rule.pattern.sub(" ", raw)
+    if clean == raw:
+        return raw
+    return rule.separator.sub(" ", clean).strip()
+
+
+def clean_lines(text: str, rules: Rules | None = None) -> tuple[str, int]:
+    """clean_line on every line after the YAML frontmatter, for a note with
+    no `.lines.json`. Returns the text and how many lines changed."""
+    rules = rules or default_rules()
+    out: list[str] = []
+    changed = 0
+    in_frontmatter = False
+    for lineno, raw in enumerate(text.split("\n"), 1):
+        if lineno == 1 and raw.strip() == "---":
+            in_frontmatter = True
+        elif in_frontmatter:
+            in_frontmatter = raw.strip() != "---"
+        else:
+            new = clean_line(raw, rules)
+            changed += new != raw
+            raw = new
+        out.append(raw)
+    return "\n".join(out), changed
+
+
 def cleanup_note(
     text: str, rules: Rules | None = None
 ) -> tuple[str, list[tuple[int, str]]]:

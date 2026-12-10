@@ -94,3 +94,16 @@ safe_words = [
 [rules.short_caps]
 enabled = true
 max_length = 4
+
+# 9. Dot leaders in table and contents rows: the run of . _ - between a word
+#    and the first number ("Region A. _.._.----------. 55, 277",
+#    "The Civil War____.-.-.--- 87"). NOT a removal: the matched run is
+#    replaced by one space and the line stays; `.lines.json` keeps the OCR
+#    text, the note shows the cleaned one. In a line `pattern` changed,
+#    `separator` (a "|" tesseract reads off a table rule) becomes one space.
+#    Starts after a letter and needs 3+ of . _ - in a row, so "etc.. 5",
+#    "p. 12" and a spaced ellipsis before a footnote ("defense. . . 2") stay.
+[rules.dot_leaders]
+enabled = true
+pattern = '(?<=[A-Za-z])\s*(?:[._\-]\s*)*[._\-]{3,}(?:[._\-]\s*)*[|;]*\s*(?=\|?\s*\d)'
+separator = '\s*\|\s*'

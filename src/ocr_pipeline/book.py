@@ -120,9 +120,20 @@ class ShortCapsRule(_Rule):
     max_length: int = Field(ge=1)
 
 
+class DotLeadersRule(_Rule):
+    """9. Dot leaders in table and contents rows, cut out of a kept line:
+    "Region A. _.._.----------. 55, 277" -> "Region A 55, 277". Not a
+    removal: the line stays, `.lines.json` keeps the OCR text. In a line the
+    pattern changed, `separator` ("|" between table cells) goes too."""
+
+    pattern: re.Pattern[str]
+    separator: re.Pattern[str]
+
+
 class Rules(BaseModel):
-    """Every noise rule, in the order they're tried: the first match names
-    the removal. Names and order are fixed here; a book file can only
+    """Every noise rule. Rules 1-8 remove lines, tried in this order: the
+    first match names the removal. Rule 9 (`dot_leaders`) cleans the kept
+    lines instead. Names and order are fixed here; a book file can only
     change a rule's values or switch it off."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -135,6 +146,7 @@ class Rules(BaseModel):
     caps_garble: CapsGarbleRule
     short_fragment: ShortFragmentRule
     short_caps: ShortCapsRule
+    dot_leaders: DotLeadersRule
 
 
 class BookConfig(BaseModel):

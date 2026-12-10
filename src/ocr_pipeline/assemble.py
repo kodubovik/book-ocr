@@ -9,12 +9,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from ocr_pipeline.book import Rules, default_rules
 from ocr_pipeline.config import PipelineConfig
 from ocr_pipeline.models import OcrLine, SpreadResult
-from ocr_pipeline.noise_filter import filter_note, noise_rule
+from ocr_pipeline.noise_filter import clean_line, filter_note, noise_rule
 
 
 def make_header(config: PipelineConfig) -> str:
@@ -69,7 +69,9 @@ _SPREAD_HEADING = re.compile(r"^## Spread (\d+)$")
 class LineRecord(TypedDict):
     """One line of the unfiltered note. `line` is its permanent number: it
     never changes, whatever is filtered later. `ocr` is False for the header,
-    spread headings and blank lines. `score` is OcrLine.score."""
+    spread headings and blank lines. `score` is OcrLine.score. `clean`, only
+    on a kept OCR line that rule 9 (`dot_leaders`) changed, is what the note
+    shows; `text` stays the OCR text."""
 
     line: int
     spread: int | None
@@ -79,6 +81,7 @@ class LineRecord(TypedDict):
     status: Literal["kept", "filtered"]
     by: str | None
     rule: str | None
+    clean: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -197,9 +200,32 @@ def mark_filtered(
     return [marked.get(r["line"], r) for r in records], entries
 
 
+def mark_cleaned(
+    records: list[LineRecord], rules: Rules | None = None
+) -> tuple[list[LineRecord], int]:
+    """Set `clean` on every kept OCR line that rule 9 (`dot_leaders`)
+    changes, from its OCR `text`; drop a stale one. Returns the records and
+    how many lines are cleaned."""
+    rules = rules or default_rules()
+    out: list[LineRecord] = []
+    for r in records:
+        r = {k: v for k, v in r.items() if k != "clean"}  # type: ignore[assignment]
+        if r["status"] == "kept" and r["ocr"]:
+            clean = clean_line(r["text"], rules)
+            if clean != r["text"]:
+                r["clean"] = clean
+        out.append(r)
+    return out, sum("clean" in r for r in out)
+
+
+def shown(record: LineRecord) -> str:
+    """The line as the note shows it: cleaned if rule 9 changed it."""
+    return record.get("clean", record["text"])
+
+
 def render(records: Iterable[LineRecord]) -> str:
-    """The note: the kept lines, in order."""
-    return "\n".join(r["text"] for r in records if r["status"] == "kept")
+    """The note: the kept lines, in order, as shown."""
+    return "\n".join(shown(r) for r in records if r["status"] == "kept")
 
 
 def assemble_note(
@@ -220,7 +246,8 @@ def assemble_note(
         remove_blank_lines=config.remove_blank_lines,
     )
     records, entries = mark_filtered(line_records(draft_lines), removed, config.rules)
-    return note, entries, records
+    records, _ = mark_cleaned(records, config.rules)
+    return render(records), entries, records
 
 
 def removal_record(text: str, removed: list[tuple[int, str]]) -> list[RemovedLine]:
