@@ -50,6 +50,14 @@ corrected by hand against the scan.
 - Words hyphenated at a line end are joined (`frequently`); real compounds
   keep their hyphen. A hyphen at the very end of a spread stays, because the
   word continues on the next spread.
+- Footnotes (added 2026-12-09, second book): the footnote number stays at
+  the start of its note, as printed (`30 Memo for WPD. …`); a reference mark
+  in the text stays as digits after the word (`service.32`).
+- Tables (added 2026-12-09): one row per line, cells in reading order
+  separated by single spaces; the title, the column heads (one line) and the
+  source line are text. Dot leaders and rules between cells are not.
+- Numbers as printed (added 2026-12-09): `8, 327` keeps the book's space
+  after the thousands comma; reformatting is a later step, not gold.
 
 **Labels** (`spread_NNN.labels.json`): whole lines only.
 
