@@ -10,6 +10,7 @@ from ocr_pipeline import cli
 from ocr_pipeline.evaluate import (
     evaluate,
     format_report,
+    load_audit_removals,
     load_removals,
     score_spread,
     split_spreads,
@@ -125,6 +126,75 @@ def test_a_missed_noise_line_removed_later_counts_as_caught() -> None:
     assert (s.removed, s.missed_noise) == (2, 0)
     assert s.recall == 1.0
     assert len(s.warnings) == 1 and "'MORE'" in s.warnings[0]
+
+
+def test_an_audit_removal_not_labelled_noise_counts_as_wrong() -> None:
+    """The labels list the noise the rules missed, so a line an `audit` run
+    removed that isn't among them is a real line the model took out."""
+    s = score_spread(
+        1,
+        "a",
+        "a\nReal line",
+        {"missed_noise": ["JUNK"], "wrongly_removed": ["Gone"]},
+        ["'", "Gone", "JUNK", "Real line"],
+        audit_removed=["JUNK", "Real line"],
+    )
+    # wrong: Gone (labelled) + Real line (audit, unlabelled); JUNK is caught
+    assert (s.removed, s.wrongly_removed, s.missed_noise) == (4, 2, 0)
+    assert s.precision == pytest.approx(2 / 4)
+    assert s.warnings == (
+        "audit removed a line not labelled missed_noise: 'Real line'",
+    )
+
+
+def test_an_audit_removal_labelled_wrongly_removed_counts_once() -> None:
+    s = score_spread(
+        1, "a", "a", {"wrongly_removed": ["Real"]}, ["Real"], audit_removed=["Real"]
+    )
+    assert (s.removed, s.wrongly_removed) == (1, 1)
+    assert s.warnings == ()
+
+
+def test_rule_removals_not_labelled_still_count_as_correct() -> None:
+    s = score_spread(1, "a", "a", {}, ["'", "|"], audit_removed=[])
+    assert (s.removed, s.wrongly_removed) == (2, 0)
+
+
+def test_load_audit_removals_keeps_only_audit_runs(tmp_path: Path) -> None:
+    note_path = tmp_path / "out.audited.md"
+    record = {
+        "runs": [
+            {"command": "run", "removed": [{"spread": 1, "text": "RULE"}]},
+            {
+                "command": "audit",
+                "removed": [
+                    {"spread": 1, "text": "MODEL"},
+                    {"spread": None, "text": "header"},
+                ],
+            },
+        ]
+    }
+    (tmp_path / "out.audited.removed.json").write_text(json.dumps(record))
+    assert load_audit_removals(note_path) == {1: ["MODEL"]}
+    assert load_removals(note_path) == {1: ["RULE", "MODEL"]}
+
+
+def test_evaluate_counts_an_unlabelled_audit_removal_as_wrong(
+    note: Path, gold: Path
+) -> None:
+    path = note.parent / "out.removed.json"
+    record = json.loads(path.read_text())
+    record["runs"].append(
+        {
+            "command": "audit",
+            "date": "2026-10-27T10:00:00",
+            "removed": [{"spread": 2, "line": 16, "text": "Clean text."}],
+        }
+    )
+    path.write_text(json.dumps(record))
+    _, two = evaluate(note, gold)
+    assert (two.removed, two.wrongly_removed) == (2, 1)
+    assert two.precision == 0.5
 
 
 def test_no_removals_and_no_noise_gives_no_ratios() -> None:

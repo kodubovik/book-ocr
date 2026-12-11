@@ -18,8 +18,11 @@ scoring a run with the rules off, whose noise the labels never listed
 (labels name only the noise the rules missed).
 
 Text accuracy is CER/WER (metrics.py). Cleaning accuracy comes from the
-labels and `<note>.removed.json`: every removal not labelled as wrongly
-removed counts as correct.
+labels and `<note>.removed.json`: a removal counts as wrong when it is
+labelled `wrongly_removed`, or when an `audit` run made it and it isn't
+labelled `missed_noise` (the labels list the noise the rules missed, so any
+other line the model's run removed on a gold spread is a real line). Every
+other removal counts as correct.
 """
 
 import json
@@ -85,6 +88,21 @@ def load_removals(note_path: Path) -> dict[int, list[str]]:
     return by_spread
 
 
+def load_audit_removals(note_path: Path) -> dict[int, list[str]]:
+    """Removed lines per spread, from the record's `audit` runs only."""
+    path = record_path(note_path)
+    if not path.exists():
+        return {}
+    by_spread: dict[int, list[str]] = {}
+    for run in json.loads(path.read_text())["runs"]:
+        if run.get("command") != "audit":
+            continue
+        for line in run["removed"]:
+            if line["spread"] is not None and line["text"]:
+                by_spread.setdefault(line["spread"], []).append(line["text"])
+    return by_spread
+
+
 def rules_noise(lines_json: Path) -> dict[int, list[str]]:
     """The OCR lines a rules run's noise filter removed, per spread, from its
     `.lines.json`. Their texts are the OCR text, as a run with the rules off
@@ -118,7 +136,10 @@ def score_spread(
     gold: str,
     labels: dict[str, Any],
     removed: list[str],
+    audit_removed: list[str] | None = None,
 ) -> SpreadScore:
+    """`audit_removed`: the part of `removed` that `audit` runs made; each
+    one not labelled `missed_noise` (nor already `wrongly_removed`) is wrong."""
     missed: list[str] = labels.get("missed_noise", [])
     wrongly: list[str] = labels.get("wrongly_removed", [])
     blocks: list[dict[str, str]] = labels.get("blocks", [])
@@ -127,6 +148,8 @@ def score_spread(
     # is in the removal record now: it counts there, not as missed
     still_missed = [line for line in missed if line.strip() in output_lines]
     removed_lines = {line.strip() for line in removed}
+    known = {line.strip() for line in [*missed, *wrongly]}
+    audit_wrong = [line for line in audit_removed or [] if line.strip() not in known]
     # anchors may point into the gold, or into the output for removed blocks
     either = (" ".join(output.split()), " ".join(gold.split()))
     warnings = (
@@ -139,6 +162,10 @@ def score_spread(
             f"wrongly_removed line not in the removal record: {line!r}"
             for line in wrongly
             if line not in removed
+        ]
+        + [
+            f"audit removed a line not labelled missed_noise: {line!r}"
+            for line in audit_wrong
         ]
         + [
             f"block {block['role']!r} {key} not in the gold or the note: {block[key]!r}"
@@ -155,7 +182,7 @@ def score_spread(
         removed=len(removed),
         # only labels the removal record has: a run that didn't remove the
         # line (e.g. one with the rules off) didn't remove it wrongly
-        wrongly_removed=sum(line in removed for line in wrongly),
+        wrongly_removed=sum(line in removed for line in wrongly) + len(audit_wrong),
         missed_noise=len(still_missed),
         warnings=tuple(warnings),
     )
@@ -169,6 +196,7 @@ def evaluate(
     `full_noise_from`: see the module docstring."""
     spreads = split_spreads(note_path.read_text())
     removals = load_removals(note_path)
+    audit_removals = load_audit_removals(note_path)
     extra = rules_noise(full_noise_from) if full_noise_from else {}
     scores = []
     for gold_path in sorted(gold_dir.iterdir()):
@@ -192,6 +220,7 @@ def evaluate(
                 gold_path.read_text(),
                 labels,
                 removals.get(spread, []),
+                audit_removals.get(spread, []),
             )
         except ValueError as e:
             raise ValueError(f"{gold_path.name}: {e}") from e
