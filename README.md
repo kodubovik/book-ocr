@@ -34,11 +34,12 @@ from 47% (rules alone) to 94%, at 100% precision.
 ## Setup
 
 Needs Python 3.11+ (uv installs it if missing), Tesseract 5 and Poppler.
-Tested on macOS; on Linux, install the same tools with your package manager.
+Tested on macOS and Ubuntu 24.04.
 
 ```sh
-brew install tesseract poppler
-curl -LsSf https://astral.sh/uv/install.sh | sh
+brew install tesseract poppler                     # macOS
+sudo apt install tesseract-ocr poppler-utils       # Ubuntu / Debian
+curl -LsSf https://astral.sh/uv/install.sh | sh    # uv
 ```
 
 ```sh
@@ -48,7 +49,8 @@ uv sync          # create .venv, install the package (editable) + dev tools
 
 `./check.sh` exits non-zero and names the failing step; `--no-smoke` skips
 the real-tool runs. `uv run pytest` alone needs no tesseract or poppler
-(OCR is stubbed).
+(OCR is stubbed). `./check-ubuntu.sh` runs the same check on a clean
+Ubuntu in Docker, from a fresh clone of the current commit.
 
 ### LLM API keys
 
@@ -136,6 +138,7 @@ samples/sp-4004/        three public-domain pages, their book config and gold
 docs/                   architecture and evaluation
 tests/                  unit and property tests (pytest, hypothesis)
 check.sh                lint, types, tests, a smoke run, the sample book vs gold
+check-ubuntu.sh         the same check on a clean Ubuntu in Docker
 ```
 
 ## Key decisions
