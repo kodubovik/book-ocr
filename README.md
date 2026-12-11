@@ -103,7 +103,6 @@ src/ocr_pipeline/
 └── graph/              the audit graph (LangGraph): state, nodes, checkpoints
 config/example.toml     book config for the generated sample book
 docs/                   architecture and evaluation
-legacy/                 the original single-file script, for reference
 tests/                  unit and property tests (pytest, hypothesis)
 check.sh                lint, types, tests and a real-tool smoke run
 ```

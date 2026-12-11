@@ -49,3 +49,6 @@ config/*.toml
 
 # Private working docs: dated evaluation log, target-vs-as-built (public versions in docs/)
 notes/
+
+# the original script (local only)
+legacy/
