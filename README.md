@@ -14,7 +14,7 @@ OCR score and status, so any removal can be checked and undone.
 - **[Architecture](docs/architecture.md)**: pipeline, modules, noise rules,
   LLM boundary, the `audit` graph.
 - **[Evaluation](docs/evaluation.md)**: method, gold rules and results on
-  two books. Example: on the second book, noise recall 100% and precision
+  three books. Example: on the second book, noise recall 100% and precision
   100% on the gold pages, CER 0.8%.
 
 ## Setup
@@ -28,11 +28,11 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ```sh
 uv sync          # create .venv, install the package (editable) + dev tools
-./check.sh       # ruff, mypy, pytest, then a smoke run with the real tools
+./check.sh       # ruff, mypy, pytest, a smoke run, the sample book vs gold
 ```
 
 `./check.sh` exits non-zero and names the failing step; `--no-smoke` skips
-the real-tool run. `uv run pytest` alone needs no tesseract or poppler
+the real-tool runs. `uv run pytest` alone needs no tesseract or poppler
 (OCR is stubbed).
 
 ### LLM API keys
@@ -45,6 +45,21 @@ use:
 | `deepseek` | `DEEPSEEK_API_KEY` |
 | `gemini` | `GEMINI_API_KEY` |
 | `local` | `LOCAL_LLM_URL`: an OpenAI-compatible endpoint, e.g. Ollama |
+
+## Quick start: the sample book
+
+Three public-domain pages of a NASA chronology, with their book config and
+hand-corrected gold, are in [`samples/sp-4004/`](samples/sp-4004/). No API
+key or PDF of your own needed:
+
+```sh
+mkdir -p out
+uv run ocr-pipeline run --book samples/sp-4004/book.toml out/sample data/work/
+uv run ocr-pipeline eval out/sample.md --book samples/sp-4004/book.toml
+```
+
+Expected: CER 0.7%, WER 2.7%, noise precision and recall 100% (tesseract 5;
+another version may differ slightly in CER). `./check.sh` runs this too.
 
 ## Usage
 

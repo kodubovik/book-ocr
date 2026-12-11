@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Pre-review gate: lint, types, tests, and a smoke run with the real tools.
+# Pre-review gate: lint, types, tests, a smoke run with the real tools, and
+# the sample book scored against its gold.
 # Runs every step, prints a summary, exits non-zero if any step failed.
 # Usage: ./check.sh            (all steps)
-#        ./check.sh --no-smoke (skip the real-tool run)
+#        ./check.sh --no-smoke (skip the real-tool runs)
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -112,8 +113,27 @@ EOF
     return $ok
 }
 
+# The public-domain sample book (samples/sp-4004): a real scan, scored
+# against its gold. Margins, not exact numbers: another tesseract version may
+# move a character or two. Published: CER 0.7%, recall and precision 100%.
+sample() {
+    local tmp out total
+    tmp=$(mktemp -d)
+    uv run ocr-pipeline run --book samples/sp-4004/book.toml "$tmp/sample" "$tmp/work" \
+        >/dev/null 2>&1 || { echo "   sample run failed"; rm -rf "$tmp"; return 1; }
+    out=$(uv run ocr-pipeline eval "$tmp/sample.md" --book samples/sp-4004/book.toml 2>&1)
+    rm -rf "$tmp"
+    total=$(echo "$out" | awk '$1 == "total"')
+    # columns: total CER WER removed wrong missed prec recall
+    if ! echo "$total" | awk '{gsub("%", ""); exit !($2 < 1.5 && $7 == 100 && $8 == 100)}'; then
+        echo "   expected CER < 1.5%, precision and recall 100%"; echo "$out"; return 1
+    fi
+    echo "   $(echo "$total" | awk '{print "CER " $2 ", WER " $3 ", precision " $7 ", recall " $8}')"
+}
+
 if [[ ${1:-} != "--no-smoke" ]]; then
     step "smoke run (real tools)" smoke
+    step "sample book (real scan vs gold)" sample
 fi
 
 echo
