@@ -1,4 +1,4 @@
-"""External tool discovery and subprocess helpers (tesseract, poppler, sips).
+"""External tool discovery and subprocess helpers (tesseract, poppler).
 
 Tool paths: prefers PATH lookup, falls back to Homebrew (Intel/ARM: /usr/local,
 /opt/homebrew). Requires poppler (pdftoppm/pdfinfo) + tesseract.
@@ -35,7 +35,6 @@ def tool(name: str) -> str:
 TESS = tool("tesseract")
 PDFTOPPM = tool("pdftoppm")
 PDFINFO = tool("pdfinfo")
-SIPS = "/usr/bin/sips"
 
 
 def check_tools() -> None:
@@ -94,17 +93,14 @@ def pdf_page_sizes(pdf_path: Path, first: int, last: int) -> list[tuple[float, f
 
 
 def page_size(png_path: Path) -> tuple[int, int]:
-    """Pixel (width, height) of an image"""
-    r = run([SIPS, "-g", "pixelWidth", "-g", "pixelHeight", png_path])
-    if r.returncode != 0:
+    """Pixel (width, height) of a PNG, read from its header: the IHDR chunk
+    always comes first, with width and height as big-endian 32-bit integers.
+    No external tool, so it works the same on macOS and Linux."""
+    try:
+        with png_path.open("rb") as f:
+            head = f.read(24)
+    except OSError as e:
+        raise ToolError(f"{png_path} can not get image width and height") from e
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
         raise ToolError(f"{png_path} can not get image width and height")
-    w = h = None
-    for line in r.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("pixelWidth"):
-            w = int(line.split(":")[1].strip())
-        elif line.startswith("pixelHeight"):
-            h = int(line.split(":")[1].strip())
-    if w is None or h is None:
-        raise ToolError(f"{png_path} can not get image width and height")
-    return w, h
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
