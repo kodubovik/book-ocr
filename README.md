@@ -136,3 +136,8 @@ No dates: these are directions, roughly in order of value.
 - Correcting lines a person marks `fix`
 - Other OCR engines and an engine comparison
 - Multi-language books (e.g. `--lang eng+spa`), measured on gold
+
+## Licence
+
+Code: [MIT](LICENSE). The sample scans in `samples/` are a US government
+work in the public domain.
