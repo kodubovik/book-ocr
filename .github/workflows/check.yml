@@ -1,0 +1,42 @@
+# The same gate as ./check.sh locally (and ./check-ubuntu.sh in Docker):
+# ruff, mypy, pytest, the real-tool smoke run, and the sample book vs gold.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: System tools (tesseract, poppler)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr tesseract-ocr-eng poppler-utils
+          tesseract --version | head -1
+          pdfinfo -v 2>&1 | head -1
+
+      - name: uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install
+        run: uv sync
+
+      - name: ./check.sh
+        run: ./check.sh
