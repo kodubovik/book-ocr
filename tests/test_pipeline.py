@@ -1,6 +1,7 @@
 """Assembly and CLI wiring, with rendering/OCR stubbed out (no tools needed)."""
 
 import json
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -185,4 +186,25 @@ def test_an_unreadable_pdf_stops_the_run_with_a_clean_error(
     config = make_config(total_pages=1)  # the user's value doesn't skip the check
     with pytest.raises(SystemExit, match="Could not determine page count"):
         cli._run_pipeline(config)
+    assert not config.out_file.exists()
+
+
+def test_a_pdf_pdfinfo_rejects_says_so_not_missing_tool(
+    monkeypatch: pytest.MonkeyPatch, make_config: Callable[..., PipelineConfig]
+) -> None:
+    """The tools are checked at start-up, so a failing pdfinfo means a bad
+    file, not a missing tool: no install advice, and pdfinfo's own message
+    (already printed by `run`) isn't repeated."""
+
+    def rejected(pdf: Path) -> int:
+        raise subprocess.CalledProcessError(1, ["pdfinfo"], stderr="Syntax Error")
+
+    monkeypatch.setattr(cli, "check_tools", lambda: None)
+    monkeypatch.setattr(cli, "pdf_page_count", rejected)
+    config = make_config()
+    with pytest.raises(SystemExit) as e:
+        cli._run_pipeline(config)
+    message = str(e.value.code)
+    assert message.startswith(f"cannot read {config.pdf} as a PDF")
+    assert "brew install" not in message and "Syntax Error" not in message
     assert not config.out_file.exists()

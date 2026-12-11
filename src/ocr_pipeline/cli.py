@@ -577,7 +577,9 @@ def _validate(
 def _get_page_count(path: Path) -> int:
     try:
         return pdf_page_count(path)
-    except subprocess.CalledProcessError as e:
-        sys.exit(f"missing tool: {e.stderr} (brew install tesseract poppler)")
+    except subprocess.CalledProcessError:
+        # the tools were checked at start-up, so pdfinfo ran and rejected the
+        # file; its own message is already on screen under CMD FAILED
+        sys.exit(f"cannot read {path} as a PDF (pdfinfo failed, details above)")
     except ToolError as e:
         sys.exit(str(e))
