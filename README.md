@@ -1,25 +1,40 @@
 # ocr-pipeline
 
-A deterministic OCR pipeline for scanned books: PDF scans → clean Markdown
-notes with YAML frontmatter. Deterministic rules do the cleaning; an LLM is
-used only where the rules are unsure, every answer is validated, and a person
-approves every removal.
+An OCR pipeline for scanned books with an LLM review step: PDF scans → clean
+Markdown notes with YAML frontmatter. Deterministic rules remove the noise
+they can be sure of; a model (DeepSeek, Gemini or a local one) judges the
+lines that still look suspicious; a person approves every removal. Each
+model answer is validated against a typed schema, and every step is scored
+against hand-corrected gold pages.
 
-How it works: render each PDF page at 300 DPI with `pdftoppm` (and split a
-two-page spread into halves) → run `tesseract` in TSV mode → rebuild
-paragraphs → assemble one note → remove running heads, page numbers and
-OCR junk with per-book rules. Every line is kept in a side file with its
-OCR score and status, so any removal can be checked and undone.
+How it works:
+
+1. **OCR:** render each PDF page with `pdftoppm` (and split a two-page
+   spread into halves), run `tesseract` in TSV mode, rebuild paragraphs,
+   assemble one note.
+2. **Rules:** remove running heads, page numbers and OCR junk with per-book
+   rules. Every line is kept in a side file with its OCR score and status,
+   so any removal can be checked and undone.
+3. **LLM triage (`audit`):** send the kept lines that look suspicious (low
+   OCR score, few letters) to a model in batches, with known noise mixed in
+   to check it; the model judges each line `noise`, `keep` or `review`.
+4. **Human review:** a person answers each line the model calls `noise` or
+   `review` (`remove`, `keep` or `fix`); only `remove` lines leave the
+   note. The run is checkpointed (LangGraph + SQLite), so it can stop and
+   resume.
+
+On the first test book, the LLM step raised noise recall on the gold pages
+from 47% (rules alone) to 94%, at 100% precision.
 
 - **[Architecture](docs/architecture.md)**: pipeline, modules, noise rules,
   LLM boundary, the `audit` graph.
 - **[Evaluation](docs/evaluation.md)**: method, gold rules and results on
-  three books. Example: on the second book, noise recall 100% and precision
-  100% on the gold pages, CER 0.8%.
+  three books, and rules vs model on the first.
 
 ## Setup
 
-System tools (macOS; on Linux use your package manager):
+Needs Python 3.11+ (uv installs it if missing), Tesseract 5 and Poppler.
+Tested on macOS; on Linux, install the same tools with your package manager.
 
 ```sh
 brew install tesseract poppler
@@ -94,8 +109,8 @@ uv run ocr-pipeline audit --resume <run id>                     # continue a sto
 | `<note>.audited.*` | `audit`'s result: the note, its lines and removals, and a run file with every answer. The input files are never changed |
 
 `audit` sends the suspicious kept lines (low OCR score or few letters) to a
-model, asks a person about every line the model calls noise (`remove`,
-`keep` or `fix`), and removes only the lines answered `remove`. It is
+model, asks a person about every line the model calls `noise` or `review`
+(`remove`, `keep` or `fix`), and removes only the lines answered `remove`. It is
 checkpointed after every step and answer, so `Ctrl-C` and `--resume` are
 safe.
 
@@ -117,9 +132,10 @@ src/ocr_pipeline/
 ├── llm/                requests, client, validation gate, evaluator, reports
 └── graph/              the audit graph (LangGraph): state, nodes, checkpoints
 config/example.toml     book config for the generated sample book
+samples/sp-4004/        three public-domain pages, their book config and gold
 docs/                   architecture and evaluation
 tests/                  unit and property tests (pytest, hypothesis)
-check.sh                lint, types, tests and a real-tool smoke run
+check.sh                lint, types, tests, a smoke run, the sample book vs gold
 ```
 
 ## Key decisions
@@ -138,6 +154,20 @@ check.sh                lint, types, tests and a real-tool smoke run
 | **Pydantic at boundaries, frozen dataclasses inside** | Config and model answers are external input and need validation; OCR results are built by our own code |
 | **Our own metric definitions, `rapidfuzz` for edit distance** | Normalisation is a decision we want visible; the edit distance is a solved problem (C++, fast) |
 | **uv, src layout, mypy strict, ruff, hypothesis** | Reproducible environment, no accidental imports, invariants tested on generated inputs |
+
+## Known limits
+
+- Measured on few gold pages (3 or 4 per book, three books), so the numbers
+  show the direction, not a precise rate.
+- Each book's running heads are listed in its config, read off its own
+  pages; the results show what a book config can do, not how the rules do
+  on an unseen book.
+- No OCR correction yet: misread words in kept lines stay as read.
+- The LLM triage has been measured on one book; on table-heavy books the
+  suspicious-line selection picks too many lines.
+- One OCR engine (Tesseract), English text, one column per page.
+
+Details: [Evaluation → Limits](docs/evaluation.md#limits).
 
 ## Not built yet / possible next steps
 

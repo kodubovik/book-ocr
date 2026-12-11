@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ocr-pipeline"
 version = "0.1.0"
-description = "Deterministic OCR pipeline: scanned PDFs to clean Markdown notes."
+description = "OCR pipeline for scanned books with an LLM review step: scanned PDFs to clean Markdown notes."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
