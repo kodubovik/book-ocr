@@ -74,7 +74,7 @@ uv run ocr-pipeline eval out/sample.md --book samples/sp-4004/book.toml
 ```
 
 Expected: CER 0.7%, WER 2.7%, noise precision and recall 100% (tesseract 5;
-another version may differ slightly in CER). `./check.sh` runs this too.
+another version may differ slightly in CER and WER). `./check.sh` runs this too.
 
 ## Usage
 

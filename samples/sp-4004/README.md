@@ -20,4 +20,4 @@ uv run ocr-pipeline eval out/sample.md --book samples/sp-4004/book.toml
 
 Expected (tesseract 5, `eng`): CER 0.7%, WER 2.7%, noise recall and precision
 100% (3 of 3 running heads removed, no real line). Other tesseract versions
-may differ slightly in CER.
+may differ slightly in CER and WER.
