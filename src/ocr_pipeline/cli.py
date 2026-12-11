@@ -448,7 +448,7 @@ def _llm_eval_pipeline(config: LlmEvalConfig) -> None:
     try:
         key = api_key(provider)
     except KeyError as e:
-        sys.exit(f"{e.args[0]}. See 'LLM API keys' in review.md.")
+        sys.exit(f"{e.args[0]}. See 'LLM API keys' in README.md.")
     concurrency = config.concurrency or provider.concurrency
     timeout_s = config.timeout_s or provider.timeout_s
     usage = UsageLog()
@@ -555,7 +555,7 @@ def _audit_pipeline(config: AuditConfig) -> None:
     try:
         asyncio.run(audit(config.checkpoints, settings=settings, resume=config.resume))
     except KeyError as e:
-        sys.exit(f"{e.args[0]}. See 'LLM API keys' in review.md.")
+        sys.exit(f"{e.args[0]}. See 'LLM API keys' in README.md.")
     except FileNotFoundError as e:
         sys.exit(f"{e.filename}: not found; run `ocr-pipeline run` first")
     except (StaleLines, ValueError) as e:

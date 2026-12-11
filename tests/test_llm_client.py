@@ -1,4 +1,4 @@
-"""The httpx call and how it sorts errors (README decisions 34 and 35)."""
+"""The httpx call and how it sorts errors: only network failures are retried."""
 
 import asyncio
 import json

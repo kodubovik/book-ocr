@@ -1,8 +1,8 @@
-"""Kept-line triage (M3-1): the lines the filter kept but that look like
-noise, judged by the model in batches with known noise hidden among them.
+"""Kept-line triage: the lines the filter kept but that look like noise,
+judged by the model in batches with known noise hidden among them.
 
-The input is `<note>.lines.json` (README decision 36). Decisions K-a…K-j in
-review.md: select kept OCR lines with score < 40 or letter share < 0.6;
+The input is `<note>.lines.json`, which holds every line with its score and
+status. Select kept OCR lines with score < 40 or letter share < 0.6;
 show 2 note lines of context on each side; decoys are lines the noise filter
 removed, each under its own permanent line number, shown at a random place in
 its own spread. The model never sees a score or the decoy flag.

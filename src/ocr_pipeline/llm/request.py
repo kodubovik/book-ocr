@@ -1,6 +1,7 @@
 """What the evaluator sends: the removed lines, decoys, batches and the prompt.
 
-The lines come from `<note>.removed.json` (README decision 31). Decoys are
+The lines come from `<note>.removed.json`, whose removals the gold labels
+can score. Decoys are
 real body lines from the note, mixed into each batch: a model that judges
 well sends them back as "restore", so they measure what it catches.
 """

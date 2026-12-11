@@ -1,8 +1,8 @@
-"""M2-8 core: every batch through the model, with bounded concurrency, a
-per-request timeout and retries on network failures (README decision 34).
+"""Every batch through the model, with bounded concurrency, a per-request
+timeout and retries on network failures only. One failed batch never stops
+the run: it comes back as a `Rejected` value.
 
-Yours to write: see the step 10 brief in review.md. The signatures are
-fixed, because the CLI and the tests call them.
+The signatures are fixed, because the CLI and the tests call them.
 """
 
 import asyncio

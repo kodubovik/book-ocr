@@ -1,10 +1,10 @@
-"""`audit` (M3-3): the graph end to end with a fake judge and a fake person
+"""`audit`: the graph end to end with a fake judge and a fake person
 (no network, no terminal).
 
-The acceptance checks (review.md, M3-3 brief item 4): 1 stop and resume at a
-question, 2 `keep` stays and `remove` is recorded `by="human"`, 3 decoys are
-never asked, 4 inputs unchanged, 6 `fix`, 7 no `remove` skips `apply`.
-Check 5 (the real run) is your `--from-run` replay, not a unit test. Plus:
+The acceptance checks: 1 stop and resume at a question, 2 `keep` stays and
+`remove` is recorded `by="human"`, 3 decoys are never asked, 4 inputs
+unchanged, 6 `fix`, 7 no `remove` skips `apply`. Check 5 (a real run) is a
+`--from-run` replay of a saved report, not a unit test. Plus:
 resume after a crash makes no second call, a failed batch task re-runs alone,
 `route` agrees with what `review` asks, the terminal prompt.
 """

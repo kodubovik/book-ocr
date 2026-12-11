@@ -1,7 +1,7 @@
 """Text-accuracy metrics: character and word error rates against gold text.
 
-The edit distance comes from rapidfuzz; this module owns the definitions
-(README decision 25): whitespace is collapsed before comparing, case and
+The edit distance comes from rapidfuzz; this module owns the definitions,
+so the normalisation is visible: whitespace is collapsed before comparing, case and
 punctuation count, and the rate is edits divided by the gold length.
 """
 

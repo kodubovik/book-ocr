@@ -1,5 +1,5 @@
 """Rule 9, `dot_leaders`: cut the dot leaders out of kept table and contents
-rows. Your decisions: per book like every rule, on in the
+rows. Per book like every rule, on in the
 default; `.lines.json` keeps the OCR text; "|" separators go too, only in
 the lines the rule changed."""
 

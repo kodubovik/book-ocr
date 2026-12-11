@@ -1,5 +1,5 @@
-"""The graph's nodes, against the node table in review.md (M3-3 brief, item 3)
-and the State type in `state.py`.
+"""The graph's nodes, against the State type in `state.py`: each node reads
+the State and returns only the keys it changes.
 
 select ─► (one Send per batch) evaluate ─► route ─┬─► review ─┬─► apply ─► report
                                                   │           └──────────►│

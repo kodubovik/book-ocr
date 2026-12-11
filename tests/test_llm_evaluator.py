@@ -1,4 +1,5 @@
-"""Example tests for the M2-8 core (README decision 34, step 10 brief).
+"""Example tests for the evaluator core: bounded concurrency, timeouts,
+retries, and a failed batch that doesn't stop the run.
 
 They run against a fake `call`, so no network is involved.
 """
