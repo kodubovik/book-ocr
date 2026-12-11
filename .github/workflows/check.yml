@@ -1,5 +1,7 @@
 # The same gate as ./check.sh locally (and ./check-ubuntu.sh in Docker):
 # ruff, mypy, pytest, the real-tool smoke run, and the sample book vs gold.
+# The quick checks are separate steps, so a failure shows which one; the
+# real-tool part stays in check.sh. Keep the steps in line with check.sh.
 name: check
 
 on:
@@ -38,5 +40,17 @@ jobs:
       - name: Install
         run: uv sync
 
-      - name: ./check.sh
-        run: ./check.sh
+      - name: ruff check
+        run: uv run ruff check
+
+      - name: ruff format
+        run: uv run ruff format --check
+
+      - name: mypy
+        run: uv run mypy
+
+      - name: pytest
+        run: uv run pytest -q
+
+      - name: Real tools (smoke run, sample book vs gold)
+        run: ./check.sh --real-only

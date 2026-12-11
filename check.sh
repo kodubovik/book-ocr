@@ -4,6 +4,8 @@
 # Runs every step, prints a summary, exits non-zero if any step failed.
 # Usage: ./check.sh            (all steps)
 #        ./check.sh --no-smoke (skip the real-tool runs)
+#        ./check.sh --real-only (only the real-tool runs; CI runs the rest as
+#                                separate steps)
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -20,10 +22,18 @@ step() {
     fi
 }
 
-step "ruff check" uv run ruff check
-step "ruff format" uv run ruff format --check
-step "mypy" uv run mypy
-step "pytest" uv run pytest -q
+mode=${1:-}
+case $mode in
+"" | --no-smoke | --real-only) ;;
+*) echo "unknown option: $mode (use --no-smoke or --real-only)" >&2; exit 2 ;;
+esac
+
+if [[ $mode != "--real-only" ]]; then
+    step "ruff check" uv run ruff check
+    step "ruff format" uv run ruff format --check
+    step "mypy" uv run mypy
+    step "pytest" uv run pytest -q
+fi
 
 smoke() {
     local tmp
@@ -131,7 +141,7 @@ sample() {
     echo "   $(echo "$total" | awk '{print "CER " $2 ", WER " $3 ", precision " $7 ", recall " $8}')"
 }
 
-if [[ ${1:-} != "--no-smoke" ]]; then
+if [[ $mode != "--no-smoke" ]]; then
     step "smoke run (real tools)" smoke
     step "sample book (real scan vs gold)" sample
 fi
