@@ -125,8 +125,13 @@ check.sh                lint, types, tests and a real-tool smoke run
 | **Our own metric definitions, `rapidfuzz` for edit distance** | Normalisation is a decision we want visible; the edit distance is a solved problem (C++, fast) |
 | **uv, src layout, mypy strict, ruff, hypothesis** | Reproducible environment, no accidental imports, invariants tested on generated inputs |
 
-## Not built yet
+## Not built yet / possible next steps
 
+No dates: these are directions, roughly in order of value.
+
+- Spelling and OCR correction of kept lines (required; first in V2)
+- Better suspect selection for the LLM pass (today it flags too many lines on some books)
+- Two-column pages (e.g. indexes)
 - Layout roles from OCR boxes (head band, body, footnotes) instead of text rules
 - Image clean-up before OCR (deskew, crop, denoise)
 - Correcting lines a person marks `fix`
