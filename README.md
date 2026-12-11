@@ -179,6 +179,7 @@ No dates: these are directions, roughly in order of value.
 - Spelling and OCR correction of kept lines (required; first in V2)
 - Better suspect selection for the LLM pass (today it flags too many lines on some books)
 - Two-column pages (e.g. indexes)
+- Any OpenAI-compatible LLM endpoint, configured without code changes (today: DeepSeek, Gemini, a local Ollama model)
 - Layout roles from OCR boxes (head band, body, footnotes) instead of text rules
 - Image clean-up before OCR (deskew, crop, denoise)
 - Correcting lines a person marks `fix`
