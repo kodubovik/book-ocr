@@ -9,7 +9,7 @@ The gold directory holds, per spread N:
                           {"role": "poem", "starts": "first words", "ends":
                           "last words", "lang": "es", "note": "..."}; only
                           `role` and `starts` are required. Blocks are checked,
-                          not scored yet (D-6).
+                          not scored yet.
 Other files (e.g. spread_NNN.layout.md) are ignored.
 
 With `full_noise_from` (a rules run's `.lines.json`), the lines that run's
@@ -144,7 +144,7 @@ def score_spread(
     wrongly: list[str] = labels.get("wrongly_removed", [])
     blocks: list[dict[str, str]] = labels.get("blocks", [])
     output_lines = {line.strip() for line in output.splitlines()}
-    # a labelled missed-noise line that a later step removed (`audit`, M3-2)
+    # a labelled missed-noise line that a later step removed (`audit`)
     # is in the removal record now: it counts there, not as missed
     still_missed = [line for line in missed if line.strip() in output_lines]
     removed_lines = {line.strip() for line in removed}

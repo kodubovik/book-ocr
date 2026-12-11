@@ -132,7 +132,7 @@ class EvalConfig(BaseModel):
 
 class LlmEvalConfig(BaseModel):
     """`ocr-pipeline llm-eval`: judge a note's removed lines with a model, or
-    with `kept`, its suspicious kept lines (M3-1). Unset concurrency and
+    with `kept`, its suspicious kept lines. Unset concurrency and
     timeout come from the provider's defaults."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -172,7 +172,7 @@ class LlmEvalConfig(BaseModel):
 
 
 class AuditConfig(BaseModel):
-    """`ocr-pipeline audit` (M3-2): start a run on `note` with a provider or a
+    """`ocr-pipeline audit`: start a run on `note` with a provider or a
     saved report (`from_run`), or continue run `resume`."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")

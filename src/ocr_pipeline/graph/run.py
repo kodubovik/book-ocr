@@ -99,7 +99,7 @@ async def model_judge(
     settings: dict[str, Any], usage: UsageLog
 ) -> AsyncIterator[Judge]:
     """A judge that sends the batch to the provider, through the gate, with
-    M2-8's retries. Raises KeyError when the API key is missing."""
+    the evaluator's retries. Raises KeyError when the API key is missing."""
     provider = providers()[settings["provider"]]
     key = api_key(provider)
     sem = asyncio.Semaphore(settings["concurrency"])
@@ -167,8 +167,8 @@ def run_settings(
 
 
 def format_question(q: Question) -> str:
-    """The line with 2 lines of context, its place, and the model's verdict
-    (H-b). No score: the person judges the text."""
+    """The line with 2 lines of context, its place, and the model's verdict.
+    No score: the person judges the text."""
     rows = [f"[{q['number']}/{q['total']}] spread {q['spread']}, line {q['line']}"]
     rows += [f"      {t}" for t in q["before"]]
     rows.append(f"  >>  {q['text']}")

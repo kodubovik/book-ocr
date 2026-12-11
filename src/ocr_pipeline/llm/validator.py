@@ -18,7 +18,7 @@ def validate_response(
     answer: type[RemovedAnswer] | type[KeptAnswer] = RemovedAnswer,
 ) -> GateResult:
     """Validate the response from the LLM against `answer`: the removed-line
-    model (M2-8) by default, or the kept-line one (M3-1, decision K-i)."""
+    model by default, or the kept-line one."""
 
     try:
         llm_answer = answer.model_validate_json(raw)

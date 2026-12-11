@@ -1,4 +1,4 @@
-"""`--full-noise-from` (G3): score a run with the rules off. Gold labels list
+"""`--full-noise-from`: score a run with the rules off. Gold labels list
 only the noise the rules missed; the lines a rules run's filter removed on a
 gold spread are noise too, read from that run's `.lines.json`."""
 

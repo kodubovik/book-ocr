@@ -270,7 +270,7 @@ def _prepare_args() -> argparse.ArgumentParser:
         "audit",
         help="judge the note's suspicious kept lines, ask a person about each"
         " `noise` and `review` line, and remove the ones answered `remove` in"
-        " new <note>.audited.* files (M3-3)",
+        " new <note>.audited.* files",
     )
     audit_cmd.add_argument("note", nargs="?", help="note written by `run`")
     audit_cmd.add_argument("--provider", choices=["gemini", "deepseek", "local"])

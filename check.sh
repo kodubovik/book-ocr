@@ -91,7 +91,7 @@ EOF
     if [[ $out != *"warning: 2 of 2 PDF pages are landscape"* ]]; then
         echo "   shape warning: expected one for landscape pages"; echo "$out" | tail -5; ok=1
     fi
-    # 1c. One book page per scan (G1a): a portrait PDF, OCR'd whole, no warning;
+    # 1c. One book page per scan: a portrait PDF, OCR'd whole, no warning;
     #     each page is still a "## Spread N" section, the book's heads removed.
     out=$(uv run ocr-pipeline run "$tmp/one.pdf" "$tmp/single" "$tmp/w5" --dpi 100 --psm 6 \
         --book config/example.toml --pages-per-scan 1 2>&1)

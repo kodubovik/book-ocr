@@ -1,4 +1,4 @@
-"""Wire the nodes into the audit graph (M3-3), and open the SQLite checkpointer."""
+"""Wire the nodes into the audit graph, and open the SQLite checkpointer."""
 
 import json
 from collections.abc import AsyncIterator
@@ -16,7 +16,7 @@ from ocr_pipeline.graph import nodes
 from ocr_pipeline.graph.nodes import AuditContext
 from ocr_pipeline.graph.state import State
 
-# Our types in the State, allowed back out of the checkpoint (ST-4). Without
+# Our types in the State, allowed back out of the checkpoint. Without
 # this list LangGraph warns, and a future version refuses to load them.
 CHECKPOINT_TYPES = [
     ("ocr_pipeline.llm.suspect", "SuspectLine"),

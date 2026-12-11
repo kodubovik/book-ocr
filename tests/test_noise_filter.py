@@ -85,7 +85,7 @@ num_head = (
 )
 
 page_number = st.integers(min_value=1, max_value=999).map(str)
-# _PAGE_TRAIL's marker classes accept X V I only, not L (NF-4)
+# _PAGE_TRAIL's marker classes accept X V I only, not L
 roman_marker = st.from_regex(r"[IVXivx]{1,6}", fullmatch=True)
 
 # 4. known head with a page marker after it (number, roman, stray quote) or a
@@ -95,7 +95,7 @@ head_trail = st.one_of(page_number, roman_marker, st.sampled_from(["'", "’"]))
 noise_head = st.one_of(
     st.tuples(noise_head_phrases, head_trail).map(lambda t: f"{t[0]} {t[1]}"),
     st.tuples(roman_marker, noise_head_phrases)
-    # a leading marker before a phrase ending in "Y" isn't caught (NF-5)
+    # a leading marker before a phrase ending in "Y" isn't caught
     .filter(lambda t: not t[1].endswith("Y"))
     .map(lambda t: f"{t[0]} {t[1]}"),
 )

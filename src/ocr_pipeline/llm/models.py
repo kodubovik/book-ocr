@@ -57,7 +57,7 @@ KeptVerdict = Annotated[
 
 
 class RemovedAnswer(BaseModel):
-    """The model's answer on removed lines (M2-8): a verdict for each requested line."""
+    """The model's answer on removed lines: a verdict for each requested line."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -65,7 +65,7 @@ class RemovedAnswer(BaseModel):
 
 
 class KeptAnswer(BaseModel):
-    """The model's answer on kept lines (M3-1): a verdict for each requested line."""
+    """The model's answer on kept lines: a verdict for each requested line."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

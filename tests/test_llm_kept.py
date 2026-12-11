@@ -1,5 +1,5 @@
-"""Kept-line triage (M3-1): selection, decoys, batches, the prompt and the
-K-f summary. No network: the model's replies are written by hand."""
+"""Kept-line triage: selection, decoys, batches, the prompt and the
+pass/fail summary. No network: the model's replies are written by hand."""
 
 import json
 import random
@@ -144,7 +144,7 @@ def test_batches_keep_note_order_and_hide_decoys() -> None:
     assert [s for b in batches for s in b if not s.decoy] == suspects
     assert sorted(s.line for b in batches for s in b if s.decoy) == [4, 10]
     keys = [s.key for b in batches for s in b]
-    assert len(keys) == len(set(keys))  # one numbering: no id clashes (K-j)
+    assert len(keys) == len(set(keys))  # one numbering: no id clashes
     again = build_kept_batches(
         suspects, RECORDS, batch_size=3, decoys_per_batch=1, seed=7
     )
@@ -180,7 +180,7 @@ def test_the_gate_checks_kept_answers_with_the_kept_model() -> None:
     assert isinstance(validate_response(keep, keys), Rejected)
 
 
-# The K-f summary on a gold spread: spread 5 with two labelled missed-noise
+# The pass/fail summary on a gold spread: spread 5 with two labelled missed-noise
 # lines, both selected. Batch 1 is answered, batch 2 is rejected.
 GOLD = {5: GoldSpread(("*e., :. » * NM", "= t Compounds"), frozenset())}
 
@@ -343,7 +343,7 @@ def test_the_prompt_calls_page_numbers_and_running_heads_noise() -> None:
 
 
 def test_decoys_come_only_from_rules_with_no_known_real_text_hit() -> None:
-    """KT-1: `GLOSSARY 138` was a real TOC entry removed by rule 4."""
+    """`GLOSSARY 138` was a real TOC entry removed by rule 4."""
     toc: LineRecord = {**rec(14, "GLOSSARY 138", filtered=True)}
     toc["rule"] = "head_with_page_marker"
     pool = decoy_pool([*RECORDS, toc], random.Random(0))

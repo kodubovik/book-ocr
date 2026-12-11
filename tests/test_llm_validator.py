@@ -1,4 +1,4 @@
-"""Example tests for the LLM gate, one group per rule in the M2-7 spec."""
+"""Example tests for the LLM gate, one group per validation rule."""
 
 import json
 

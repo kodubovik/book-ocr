@@ -167,7 +167,7 @@ def test_one_failing_batch_does_not_stop_the_others() -> None:
 
 def test_the_answer_model_reaches_the_gate() -> None:
     """With the kept-line model, a reply of "noise" without a reason is
-    rejected; the removed-line default accepts it (K-i)."""
+    rejected; the removed-line default accepts it."""
     from ocr_pipeline.llm.models import KeptAnswer
 
     async def go(kept: bool) -> GateResult:

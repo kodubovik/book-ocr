@@ -4,10 +4,10 @@ the State and returns only the keys it changes.
 select ─► (one Send per batch) evaluate ─► route ─┬─► review ─┬─► apply ─► report
                                                   │           └──────────►│
                                                   └──────────────────────►│
-`route` is a node, not a conditional edge (AU-1): the plain edge
+`route` is a node, not a conditional edge: the plain edge
 `evaluate → route` runs it once, after every batch task. A conditional edge
 on `evaluate` would run once per task, with that task's result only.
-`review` asks a person about each line (`interrupt`, H-d) and goes on to
+`review` asks a person about each line (`interrupt`) and goes on to
 `apply` only when some answer is `remove`; `report` writes the run file.
 """
 
@@ -48,14 +48,14 @@ BatchId = tuple[Key, ...]
 Judge = Callable[[KeptBatch], Awaitable[GateResult]]
 AfterRoute = Literal["review", "report"]  # where `route` may send the run
 AfterReview = Literal["apply", "report"]  # where `review` may send it
-ASKED = ("noise", "review")  # the model's verdicts a person decides (H-a)
+ASKED = ("noise", "review")  # the model's verdicts a person decides
 
 
 @dataclass
 class AuditContext:
     """What the nodes need besides the State: fixed for the run, never
     checkpointed. `--resume` builds it again from the run's saved settings,
-    which are the one source for the values below (AU-5)."""
+    which are the one source for the values below."""
 
     judge: Judge
     run_id: str
@@ -97,8 +97,8 @@ class BatchTask(TypedDict):
 
 
 def batch_id(keys: Iterable[Iterable[int]]) -> BatchId:
-    """A batch's id: its line keys. The checkpoint gives tuples back as lists
-    (ST-4), so ids are always rebuilt through here before comparing."""
+    """A batch's id: its line keys. The checkpoint gives tuples back as lists,
+    so ids are always rebuilt through here before comparing."""
     return tuple((int(s), int(n)) for s, n in keys)
 
 
@@ -108,7 +108,7 @@ def audited_path(note: Path) -> Path:
 
 
 class Question(TypedDict):
-    """What the person sees for one line (H-b): the `interrupt` payload."""
+    """What the person sees for one line: the `interrupt` payload."""
 
     number: int  # 1-based, of `total`
     total: int
@@ -127,7 +127,7 @@ def run_file_path(note: Path) -> Path:
 
 
 def line_keys(batch: KeptBatch) -> list[Key]:
-    """A batch's id as stored with its result (AU-6: computed, not stored)."""
+    """A batch's id as stored with its result (computed, not stored)."""
     return [line.key for line in batch]
 
 
@@ -191,7 +191,7 @@ def question(
 
 
 def select(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
-    """M3-1's selection and batching, or the batches of a replayed report."""
+    """The kept-line selection and batching, or the batches of a replayed report."""
     ctx = runtime.context
     if ctx.saved_batches is not None:
         batches = ctx.saved_batches
@@ -208,7 +208,7 @@ def select(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
 
 
 def fan_out(state: State) -> list[Send]:
-    """One `evaluate` task per batch (G-a); LangGraph runs them in parallel,
+    """One `evaluate` task per batch; LangGraph runs them in parallel,
     capped by the run's `max_concurrency`."""
     return [
         Send("evaluate", BatchTask(keys=line_keys(batch), batch=batch))
@@ -225,7 +225,7 @@ async def evaluate(
 
 
 def route(state: State) -> Command[AfterRoute]:
-    """Any `noise` or `review` verdict → `review` (a person decides, H-a);
+    """Any `noise` or `review` verdict → `review` (a person decides);
     otherwise straight to `report`. Writes nothing. The `Literal` tells
     LangGraph (and the drawn graph) where the run may go. Route can't see
     decoys, so `review` may find nothing to ask."""
@@ -234,7 +234,7 @@ def route(state: State) -> Command[AfterRoute]:
 
 
 def review(state: State) -> Command[AfterReview]:
-    """Ask the person about each line, one `interrupt` per line (H-d). On
+    """Ask the person about each line, one `interrupt` per line. On
     resume the node runs again from here: answered questions return their
     saved answer, the first unanswered one is asked. Nothing before the
     questions writes a file or calls a model."""
@@ -253,7 +253,7 @@ def review(state: State) -> Command[AfterReview]:
 
 def apply(state: State) -> dict[str, Any]:
     """Write `<note>.audited.*` with the lines answered `remove` removed
-    (`by="human"`, `rule=None`, H-f). Runs only when there is one. The input
+    (`by="human"`, `rule=None`). Runs only when there is one. The input
     files are only read; the output paths follow from the note."""
     note = state["input_path"]
     removed = [line for line, answer in state["reviewed"] if answer == "remove"]
@@ -322,7 +322,7 @@ def write_audited(
 
 
 def report(state: State, *, runtime: Runtime[AuditContext]) -> dict[str, Any]:
-    """Print M3-1's summary and the person's answers; write the run file on
+    """Print the kept-line summary and the person's answers; write the run file on
     every run (answers, the model's reasons, the `fix` list) and the full LLM
     report (not with --from-run, whose report already exists)."""
     ctx = runtime.context
@@ -381,7 +381,7 @@ def write_run_file(
     reviewed: list[tuple[SuspectLine, ReviewAnswer]],
 ) -> None:
     """`<note>.audited.run.json`: each answer next to the model's verdict and
-    reason (H-f), and the `fix` lines on their own for a later fix step."""
+    reason, and the `fix` lines on their own for a later fix step."""
     verdicts = verdicts_by_key(results)
 
     def entry(line: SuspectLine, answer: ReviewAnswer) -> dict[str, Any]:
@@ -411,7 +411,7 @@ def write_run_file(
 
 def drop_stale_audited(note: Path) -> list[Path]:
     """Delete `<note>.audited.{md,lines.json,removed.json}` left by an earlier
-    run, so they can't sit next to this run's run file (AU-7). Called only
+    run, so they can't sit next to this run's run file. Called only
     when `apply` didn't run. The input files are never touched."""
     output = audited_path(note)
     stale = [p for p in (output, lines_path(output), record_path(output)) if p.exists()]

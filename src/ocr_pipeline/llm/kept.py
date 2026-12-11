@@ -31,9 +31,9 @@ from ocr_pipeline.llm.suspect import SuspectLine
 SCORE_BELOW = 40.0
 LETTER_SHARE_BELOW = 0.6
 CONTEXT = 2
-# Decoys come only from filter rules with no known hit on real text (KT-1):
+# Decoys come only from filter rules with no known hit on real text:
 # rule 4 (`head_with_page_marker`) removed real table-of-contents entries such
-# as `GLOSSARY 138` (NF-8), so a removed line isn't always noise.
+# as `GLOSSARY 138`, so a removed line isn't always noise.
 DECOY_RULES = frozenset({"symbols", "short_fragment", "roman_page_number"})
 
 KeptBatch = list[SuspectLine]
@@ -46,7 +46,7 @@ def letter_share(text: str) -> float:
 
 
 def is_suspect(record: LineRecord) -> bool:
-    """A kept OCR line with a low score or few letters (K-b). A line with no
+    """A kept OCR line with a low score or few letters. A line with no
     score has only punctuation, so its letter share is 0: always selected."""
     if record["status"] != "kept" or not record["ocr"] or not record["text"].strip():
         return False
@@ -65,7 +65,7 @@ def _context(kept: list[LineRecord], at: int) -> tuple[tuple[str, ...], ...]:
 
 def select_suspects(records: list[LineRecord]) -> list[SuspectLine]:
     """Every suspect line in note order, with its context: the note's lines,
-    blank lines and headings included (K-d)."""
+    blank lines and headings included."""
     kept = [r for r in records if r["status"] == "kept"]
     out = []
     for at, r in enumerate(kept):
@@ -82,10 +82,10 @@ def select_suspects(records: list[LineRecord]) -> list[SuspectLine]:
 
 
 def decoy_pool(records: list[LineRecord], rng: random.Random) -> list[SuspectLine]:
-    """Lines the noise filter removed by a rule in DECOY_RULES, as decoys
-    (K-e, KT-1): under their own permanent number (K-j), with the context of a
-    random place among the kept lines of their own spread (K-h). Spreads with
-    no kept line give none."""
+    """Lines the noise filter removed by a rule in DECOY_RULES, as decoys:
+    under their own permanent number, with the context of a random place
+    among the kept lines of their own spread. Spreads with no kept line give
+    none."""
     kept = [r for r in records if r["status"] == "kept"]
     places: dict[int, list[int]] = {}
     for at, r in enumerate(kept):
@@ -224,7 +224,7 @@ def summarise_kept(
     records: list[LineRecord],
     gold: dict[int, GoldSpread],
 ) -> dict[str, Any]:
-    """Counts for the report and the console, and the K-f checks on the gold
+    """Counts for the report and the console, and the pass/fail checks on the gold
     spreads in this note: recall must go up, no real line may be judged
     `noise`, and no decoy may come back `keep`. `review` and unanswered lines
     count as not caught; they are not precision failures."""
@@ -305,7 +305,8 @@ def _gold_summary(
 
 
 def _checks(summary: dict[str, Any]) -> dict[str, bool]:
-    """K-f's pass/fail checks; a check is absent when it can't be judged."""
+    """The pass/fail checks on the gold spreads; a check is absent when it
+    can't be judged."""
     checks: dict[str, bool] = {}
     gold = summary.get("gold")
     if gold and gold["recall_before"] is not None:

@@ -1,4 +1,4 @@
-"""Book config (G1): the packaged default, a book file on top, the merge
+"""Book config: the packaged default, a book file on top, the merge
 rules, load-time checks, and switching noise rules off."""
 
 import tomllib

@@ -360,7 +360,7 @@ def test_check7_no_remove_skips_apply(
 def test_check7_a_bypass_deletes_an_earlier_runs_audited_files(
     note: Path, tmp_path: Path
 ) -> None:
-    """AU-7: the audited files and the run file always come from one run."""
+    """The audited files and the run file always come from one run."""
     start(note, tmp_path, FakeJudge())  # removes lines: audited files written
     assert audited_path(note).exists()
     before = inputs(note)
@@ -421,7 +421,7 @@ def _last_run_id(tmp_path: Path) -> str:
 
 
 def test_a_failed_batch_task_reruns_alone(note: Path, tmp_path: Path) -> None:
-    """G-a: the batches that finished keep their results in the checkpoint.
+    """The batches that finished keep their results in the checkpoint.
     Measured 2026-11-30: a crash cancels the batches still running, and those
     run again too; only finished ones are kept. So the failing batch here
     crashes last."""

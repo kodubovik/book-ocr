@@ -1,5 +1,5 @@
 """`.lines.json`: every line of the unfiltered note, with a permanent number, a
-score and a status. Filtering marks lines, it doesn't drop them (M3-1, K-j)."""
+score and a status. Filtering marks lines, it doesn't drop them."""
 
 import json
 import sys
