@@ -53,4 +53,8 @@ jobs:
         run: uv run pytest -q
 
       - name: Real tools (smoke run, sample book vs gold)
+        # Ubuntu's tesseract uses OpenMP; several OCR processes at once on a
+        # 2-core runner each start their own threads and slow down badly.
+        env:
+          OMP_THREAD_LIMIT: "1"
         run: ./check.sh --real-only
