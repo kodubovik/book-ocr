@@ -1,5 +1,7 @@
 # Book OCR Pipeline
 
+[![check](https://github.com/kodubovik/book-ocr/actions/workflows/check.yml/badge.svg)](https://github.com/kodubovik/book-ocr/actions/workflows/check.yml)
+
 An OCR pipeline for scanned books with an LLM review step: PDF scans → clean
 Markdown notes with YAML frontmatter. The package and command are
 `ocr-pipeline`.
