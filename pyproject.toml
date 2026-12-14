@@ -4,11 +4,25 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ocr-pipeline"
-version = "0.1.0"
-description = "OCR pipeline for scanned books with an LLM review step: scanned PDFs to clean Markdown notes."
+version = "1.0.0"
+description = "Book OCR Pipeline: scanned books to clean Markdown notes, with an LLM review step and a person approving every removal."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Konstantin Dubovyk" }]
+keywords = ["ocr", "tesseract", "books", "markdown", "llm", "langgraph", "evaluation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Text Processing",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+    "Typing :: Typed",
+]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.1",
