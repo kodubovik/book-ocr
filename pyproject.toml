@@ -32,6 +32,12 @@ dependencies = [
     "rapidfuzz>=3.14",
 ]
 
+[project.urls]
+Homepage = "https://github.com/kodubovik/book-ocr"
+Repository = "https://github.com/kodubovik/book-ocr"
+Issues = "https://github.com/kodubovik/book-ocr/issues"
+Documentation = "https://github.com/kodubovik/book-ocr/tree/main/docs"
+
 [project.scripts]
 ocr-pipeline = "ocr_pipeline.cli:main"
 
