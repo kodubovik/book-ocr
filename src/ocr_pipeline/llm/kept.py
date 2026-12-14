@@ -40,7 +40,7 @@ KeptBatch = list[SuspectLine]
 
 
 def letter_share(text: str) -> float:
-    """Letters among the non-space characters: `"4, ; 4 . — |"` → 0.0."""
+    """Letters among the non-space characters: `"7, ; 2 . — |"` → 0.0."""
     chars = [c for c in text if not c.isspace()]
     return sum(c.isalpha() for c in chars) / len(chars) if chars else 0.0
 

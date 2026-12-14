@@ -64,21 +64,21 @@ RECORDS = [
     rec(1, "", spread=None, ocr=False, score=None),
     rec(2, "## Spread 5", ocr=False, score=None),
     rec(3, "", ocr=False, score=None),
-    rec(4, "A va", score=12.0, filtered=True),  # removed by the filter
-    rec(5, "*e., :. » * NM", score=0.0),  # noise: score and letter share
-    rec(6, "= t Compounds", score=35.7),  # noise: score only
-    rec(7, "Representation of the network of parts.", score=91.0),
-    rec(8, "4, ; 4 . — |", score=41.6),  # noise: letter share only
+    rec(4, "A ve", score=12.0, filtered=True),  # removed by the filter
+    rec(5, "*o., :. « * QX", score=0.0),  # noise: score and letter share
+    rec(6, "= t Elements", score=35.7),  # noise: score only
+    rec(7, "A drawing of the parts of a machine.", score=91.0),
+    rec(8, "7, ; 2 . — |", score=41.6),  # noise: letter share only
     rec(9, "", ocr=False, score=None),
-    rec(10, "ae", score=30.0, filtered=True),  # removed by the filter
-    rec(11, "respect to production and constitution in a recursive", score=1.9),
-    rec(12, "network realized as a concrete unity in the space.", score=88.0),
+    rec(10, "eo", score=30.0, filtered=True),  # removed by the filter
+    rec(11, "the river and the road meet at a small stone bridge", score=1.9),
+    rec(12, "where the old mill still stands beside the water.", score=88.0),
     rec(13, "— — . . — — . .", score=None),  # punctuation only: no score
 ]
 
 
 def test_letter_share() -> None:
-    assert letter_share("4, ; 4 . — |") == 0.0
+    assert letter_share("7, ; 2 . — |") == 0.0
     assert letter_share("ab 1.") == 0.5
     assert letter_share("   ") == 0.0
 
@@ -101,16 +101,16 @@ def test_suspects_carry_two_note_lines_of_context_each_side() -> None:
     assert suspects[5] == SuspectLine(
         5,
         5,
-        "*e., :. » * NM",
+        "*o., :. « * QX",
         before=("## Spread 5", ""),
         after=(
-            "= t Compounds",
-            "Representation of the network of parts.",
+            "= t Elements",
+            "A drawing of the parts of a machine.",
         ),
         score=0.0,
     )
     # filtered lines aren't in the note, so they aren't context either
-    assert suspects[11].before == ("4, ; 4 . — |", "")
+    assert suspects[11].before == ("7, ; 2 . — |", "")
 
 
 def test_the_last_line_has_less_context() -> None:
@@ -122,7 +122,7 @@ def test_decoys_are_removed_lines_under_their_own_numbers() -> None:
     pool = {d.line: d for d in decoy_pool(RECORDS, random.Random(0))}
     assert sorted(pool) == [4, 10]
     decoy = pool[4]
-    assert (decoy.text, decoy.score, decoy.decoy) == ("A va", 12.0, True)
+    assert (decoy.text, decoy.score, decoy.decoy) == ("A ve", 12.0, True)
     # context: a place among spread 5's kept lines, in note order
     kept = [r["text"] for r in RECORDS if r["status"] == "kept"]
     joined = list(decoy.before) + list(decoy.after)
@@ -182,14 +182,14 @@ def test_the_gate_checks_kept_answers_with_the_kept_model() -> None:
 
 # The pass/fail summary on a gold spread: spread 5 with two labelled missed-noise
 # lines, both selected. Batch 1 is answered, batch 2 is rejected.
-GOLD = {5: GoldSpread(("*e., :. » * NM", "= t Compounds"), frozenset())}
+GOLD = {5: GoldSpread(("*o., :. « * QX", "= t Elements"), frozenset())}
 
 
 def _batches_and_results(
     real_verdict: str, decoy_verdict: str
 ) -> tuple[list[list[SuspectLine]], list[GateResult]]:
     s = {x.line: x for x in select_suspects(RECORDS)}
-    decoy = SuspectLine(5, 4, "A va", (), (), 12.0, True)
+    decoy = SuspectLine(5, 4, "A ve", (), (), 12.0, True)
     batch_1 = [s[5], s[6], s[11], decoy]
     batch_2 = [s[8], s[13]]
 
@@ -233,7 +233,7 @@ def test_a_real_line_judged_noise_or_a_kept_decoy_fails_the_checks() -> None:
     batches, results = _batches_and_results("noise", "keep")
     summary = summarise_kept(batches, results, RECORDS, GOLD)
     assert summary["gold"]["real_judged_noise"] == [
-        "respect to production and constitution in a recursive"
+        "the river and the road meet at a small stone bridge"
     ]
     assert summary["checks"]["no_real_line_judged_noise"] is False
     assert summary["checks"]["no_decoy_kept"] is False

@@ -565,9 +565,9 @@ QUESTION = Question(
     total=68,
     spread=65,
     line=5131,
-    text="f Self-reproduction. Self-reproduction takes place when a unity produces",
-    before=["", "DIVERSITY OF SYSTEMS 10)"],
-    after=["; another one with a similar organization to its own, through a process"],
+    text="f Bridges. Bridges are built where a road has to cross the water",
+    before=["", "CHAPTER TITLE 9)"],
+    after=["; a second span carries the road on across the valley, past the hills"],
     verdict="noise",
     reason="Running head with page number",
 )
@@ -576,8 +576,8 @@ QUESTION = Question(
 def test_the_question_shows_the_line_its_context_and_the_verdict() -> None:
     text = format_question(QUESTION)
     assert text.splitlines()[0] == "[12/68] spread 65, line 5131"
-    assert "  >>  f Self-reproduction." in text
-    assert "DIVERSITY OF SYSTEMS 10)" in text
+    assert "  >>  f Bridges." in text
+    assert "CHAPTER TITLE 9)" in text
     assert text.endswith("model: noise: Running head with page number")
 
 
