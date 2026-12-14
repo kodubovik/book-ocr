@@ -1,13 +1,36 @@
-# ocr-pipeline
+# Book OCR Pipeline
 
 An OCR pipeline for scanned books with an LLM review step: PDF scans → clean
-Markdown notes with YAML frontmatter. Deterministic rules remove the noise
+Markdown notes with YAML frontmatter. The package and command are
+`ocr-pipeline`.
+
+## Goal
+
+Turn your own scanned books, including two-page spreads, into Markdown text
+you can read, search and quote from in a personal notes vault, and be able
+to check that text line by line. A generic OCR tool gives you text with
+running heads, page numbers and garble mixed in, and no record of what was
+changed. This pipeline removes that noise, records why each line went, and
+scores the result against hand-corrected pages. It's a precision tool for
+one book at a time, with a person in the loop. It isn't meant for bulk
+digitisation or for born-digital PDFs, which have real text to begin with.
+
+**Built:** spread splitting, OCR with tesseract, per-book noise rules, an
+LLM pass over suspicious lines with human approval that can stop and
+resume, and an evaluation harness (CER/WER, removal precision and recall).
+
+**Planned:** correcting misread words in kept lines, a better choice of
+which lines the model sees, two-column pages, layout-aware noise removal,
+image clean-up, and a comparison of OCR engines. See
+[Not built yet](#not-built-yet--possible-next-steps).
+
+## How it works
+
+The pipeline runs in four steps. Deterministic rules remove the noise
 they can be sure of; a model (DeepSeek, Gemini or a local one) judges the
 lines that still look suspicious; a person approves every removal. Each
 model answer is validated against a typed schema, and every step is scored
 against hand-corrected gold pages.
-
-How it works:
 
 1. **OCR:** render each PDF page with `pdftoppm` (and split a two-page
    spread into halves), run `tesseract` in TSV mode, rebuild paragraphs,
@@ -54,14 +77,68 @@ Ubuntu in Docker, from a fresh clone of the current commit.
 
 ### LLM API keys
 
-Only `llm-eval` and `audit` call a model. Set the key for the provider you
-use:
+Only `llm-eval` and `audit` call a model; `run`, `filter` and `eval` need no
+key. The key is read from an environment variable when the command starts.
+There is no config file or `.env` loading.
 
-| Provider | Setting |
-| -------- | ------- |
-| `deepseek` | `DEEPSEEK_API_KEY` |
-| `gemini` | `GEMINI_API_KEY` |
-| `local` | `LOCAL_LLM_URL`: an OpenAI-compatible endpoint, e.g. Ollama |
+| `--provider` | Variable | Default model | Where to get it |
+| ------------ | -------- | ------------- | --------------- |
+| `deepseek` | `DEEPSEEK_API_KEY` | `deepseek-chat` | [DeepSeek platform](https://platform.deepseek.com/api_keys) |
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.8-flash` | [Google AI Studio](https://aistudio.google.com/apikey) |
+| `local` | `LOCAL_LLM_URL` (no key) | `qwen3:14b` | The base URL of an Ollama server; default `http://localhost:11434` |
+
+Set the variable in the shell you run the command from:
+
+```sh
+export DEEPSEEK_API_KEY=sk-...        # this terminal session only
+uv run ocr-pipeline audit note.md --provider deepseek
+```
+
+or for one command only:
+
+```sh
+DEEPSEEK_API_KEY=sk-... uv run ocr-pipeline audit note.md --provider deepseek
+```
+
+To keep it across sessions without writing the key into a file, store it
+in the system keychain once and read it from your shell profile.
+
+**macOS (Keychain):**
+
+```sh
+# store once; -w last makes it prompt for the key, so it stays out of shell history
+security add-generic-password -a "$USER" -s DEEPSEEK_API_KEY -w
+```
+
+then add to `~/.zshrc` and open a new terminal:
+
+```sh
+export DEEPSEEK_API_KEY="$(security find-generic-password -a "$USER" -s DEEPSEEK_API_KEY -w 2>/dev/null)"
+```
+
+**Linux (Secret Service, e.g. GNOME Keyring; `sudo apt install libsecret-tools`):**
+
+```sh
+secret-tool store --label="DeepSeek API key" service DEEPSEEK_API_KEY   # prompts for the key
+```
+
+then add to `~/.bashrc`:
+
+```sh
+export DEEPSEEK_API_KEY="$(secret-tool lookup service DEEPSEEK_API_KEY 2>/dev/null)"
+```
+
+Use the same lines with `GEMINI_API_KEY` for Gemini. To change a key, store
+it again (on macOS add `-U` to update the existing entry). Don't put keys in
+the book config or anywhere in the repository.
+
+For a local model, start Ollama and pull the model first
+(`ollama pull qwen3:14b`); set `LOCAL_LLM_URL` only if the server isn't on
+this machine, e.g. `export LOCAL_LLM_URL=http://192.168.1.20:11434`.
+`--model` overrides the default model for any provider.
+
+If the variable is missing, the command stops before any call with
+`DEEPSEEK_API_KEY is not set. See 'LLM API keys' in README.md.`
 
 ## Quick start: the sample book
 
