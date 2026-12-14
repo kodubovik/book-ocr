@@ -40,16 +40,18 @@ prints one row per page plus a pooled total.
 
 ## Books
 
-| Book | Scan | Gold pages |
-| ---- | ---- | ---------- |
-| *Autopoiesis and Cognition* (Maturana & Varela, 1980) | 85 scans, two book pages per scan; prose, a figure, a poem, a table of contents | 3: figure page, table of contents, plain prose |
-| *History of Military Mobilization in the United States Army, 1775-1945* (Kreidberg & Henry, 1955; US Army, public domain) | 744 scans, one page per scan; footnotes, many tables, chapter titles as running heads | 4, drawn at random, one per page type: table, chapter opening, plain text, footnotes |
-| *Astronautics and Aeronautics, 1963* (NASA Historical Staff, 1964; NASA SP-4004, public domain) | 618 scans, one page per scan; a dense dated chronology, running head with the year | 3, drawn at random: month opening, right-hand page, left-hand page |
+| Book | Scan | Gold pages | In the repo |
+| ---- | ---- | ---------- | ----------- |
+| *Autopoiesis and Cognition* (Maturana & Varela, 1980) | 85 scans, two book pages per scan; prose, a figure, a poem, a table of contents | 3: figure page, table of contents, plain prose | no |
+| *History of Military Mobilization in the United States Army, 1775-1945* (Kreidberg & Henry, 1955; US Army, public domain) | 744 scans, one page per scan; footnotes, many tables, chapter titles as running heads | 4, drawn at random, one per page type: table, chapter opening, plain text, footnotes | no |
+| *Astronautics and Aeronautics, 1963* (NASA Historical Staff, 1964; NASA SP-4004, public domain) | 618 scans, one page per scan; a dense dated chronology, running head with the year | 3, drawn at random: month opening, right-hand page, left-hand page | yes: [`samples/sp-4004/`](../samples/sp-4004/) |
 
-The first book is copyrighted, so its gold text isn't in the repository.
-The third book's three gold pages, with their scans and book config, are the
-sample in [`samples/sp-4004/`](../samples/sp-4004/): running it reproduces
-the numbers below.
+Only the third book is in the repository: its three gold pages, with their
+scans and book config, are the sample in
+[`samples/sp-4004/`](../samples/sp-4004/), and running it reproduces that
+book's numbers below. The first book is copyrighted; the second is public
+domain but not included. Their results are reported but can't be
+rerun from the repository.
 
 ## Results
 
